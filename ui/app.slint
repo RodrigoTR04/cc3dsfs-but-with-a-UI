@@ -1125,6 +1125,12 @@ export component AppWindow inherits Window {
                     for name[i] in Theme.names: Row {
                         label: name;
                         alt: Math.mod(i, 2) == 1;
+                        // Reachable with the arrow keys and a controller (A picks it).
+                        focusable: true;
+                        nav-activate => {
+                            root.theme = i;
+                            root.changed();
+                        }
                         Rectangle {
                             x: parent.width - self.width - 20px;
                             y: (parent.height - self.height) / 2;

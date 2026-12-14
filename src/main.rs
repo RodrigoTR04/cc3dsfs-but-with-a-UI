@@ -545,10 +545,21 @@ impl App {
 
     /// Save the shown screens as PNGs (F12 or the Screenshot button).
     fn take_screenshot(&self) {
-        let Some(screens) = self.current_screens() else {
+        let Some(mut screens) = self.current_screens() else {
             self.toast("Nothing to capture yet");
             return;
         };
+        // Only the screens that are shown: "Top screen only" hides the bottom
+        // screen (unless it has its own split window), "Bottom screen only" the top.
+        let (layout, split) = {
+            let s = self.settings.borrow();
+            (s.layout, s.split_windows)
+        };
+        match layout {
+            4 if !split => screens.bottom = None,
+            5 => screens.top = None,
+            _ => {}
+        }
         let dir = match screenshot::save(screens.top.as_ref(), screens.bottom.as_ref()) {
             Ok(dir) => dir,
             Err(e) => return self.toast(&format!("Could not save screenshot: {e}")),

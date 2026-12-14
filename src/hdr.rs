@@ -858,7 +858,8 @@ impl Renderer {
         }
         let (out_w, out_h) = self.output_size();
         let size = |p: &Option<Plane>| p.as_ref().map(|p| (p.width as f32, p.height as f32));
-        let placement = layout::compute(settings, out_w, out_h, size(&frame.top), size(&frame.bottom), false);
+        // With split windows the bottom screen is in its own window, as in the Slint view.
+        let placement = layout::compute(settings, out_w, out_h, size(&frame.top), size(&frame.bottom), settings.split_windows);
 
         if let Some(top) = &frame.top {
             self.upload(0, top)?;
