@@ -862,7 +862,8 @@ export component AppWindow inherits Window {
                         label: "Fullscreen";
                         hint: "F11 or double click";
                         alt: true;
-                        checked: root.fullscreen;
+                        // Two-way, so the switch keeps following F11 and double clicks.
+                        checked <=> root.fullscreen;
                         toggled => { root.toggle-fullscreen(); }
                     }
                 }

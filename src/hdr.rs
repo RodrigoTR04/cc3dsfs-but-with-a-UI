@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Gdi::{
     TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F12};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_F12};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCSTR, s, w};
 
@@ -48,6 +48,8 @@ pub enum HdrEvent {
     Screenshot,
     /// A typed key (letters, digits, Tab), for the capture shortcuts.
     Key(String),
+    /// F11 or a double click in the HDR window.
+    ToggleFullscreen,
     Error(String),
 }
 
@@ -60,9 +62,9 @@ pub struct HdrFrame {
 enum Command {
     /// Show fullscreen on the monitor containing this point.
     Show(i32, i32),
-    /// Show over the menu's live preview: `owner` is the main window's HWND,
-    /// the rect is in desktop pixels. Stays above the owner without focus.
-    Preview { owner: isize, rect: [i32; 4] },
+    /// Show over part of the main window: `owner` is its HWND, the rect is in
+    /// desktop pixels. Stays above the owner without taking the focus.
+    Preview { owner: isize, rect: [i32; 4], mode: Mode },
     Hide,
     Frame(Arc<HdrFrame>),
     Settings(Box<Settings>),
@@ -70,6 +72,17 @@ enum Command {
     /// Slint window with its own copies is hidden behind this one.
     Overlay { toast: String, stats: String },
     Quit,
+}
+
+/// Where the HDR window is shown.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// Covering the monitor, with the focus (the main window is fullscreen).
+    Fullscreen,
+    /// Over the menu's live preview, beside a settings page.
+    Preview,
+    /// Over the game area of the main window, when it is not fullscreen.
+    Windowed,
 }
 
 pub struct HdrOutput {
@@ -103,9 +116,10 @@ impl HdrOutput {
         let _ = self.tx.send(Command::Show(x, y));
     }
 
-    /// Show over the menu's live preview, at `rect` (x, y, w, h in desktop pixels).
-    pub fn preview(&self, owner: isize, rect: [i32; 4]) {
-        let _ = self.tx.send(Command::Preview { owner, rect });
+    /// Show over part of the main window (`owner`), at `rect` (x, y, w, h in
+    /// desktop pixels): the menu's live preview, or the whole game area.
+    pub fn preview(&self, owner: isize, rect: [i32; 4], mode: Mode) {
+        let _ = self.tx.send(Command::Preview { owner, rect, mode });
     }
 
     pub fn hide(&self) {
@@ -246,24 +260,36 @@ struct WindowEvents {
     open_menu: bool,
     screenshot: bool,
     keys: Vec<char>,
+    toggle_fullscreen: bool,
     closed: bool,
     resized: bool,
 }
 
 thread_local! {
     static WINDOW_EVENTS: RefCell<WindowEvents> = RefCell::new(WindowEvents::default());
-    /// Shown over the menu's live preview rather than fullscreen.
-    static PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where the window is shown, for input and overlays.
+    static MODE: std::cell::Cell<Mode> = const { std::cell::Cell::new(Mode::Fullscreen) };
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let note = |f: fn(&mut WindowEvents)| WINDOW_EVENTS.with(|e| f(&mut e.borrow_mut()));
-    let preview = PREVIEW.with(|p| p.get());
+    let mode = MODE.with(|m| m.get());
+    let preview = mode == Mode::Preview;
     match msg {
-        // In the preview, clicks must not take focus from the menu, and the
-        // pointer stays visible.
-        WM_MOUSEACTIVATE if preview => LRESULT(MA_NOACTIVATE as isize),
-        WM_RBUTTONDOWN | WM_SETCURSOR if preview => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        // Over the main window, clicks must not take the focus from it (it
+        // gets the keys), and the pointer stays visible.
+        WM_MOUSEACTIVATE if mode != Mode::Fullscreen => LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR if mode != Mode::Fullscreen => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        WM_RBUTTONDOWN | WM_LBUTTONDBLCLK if preview => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        // Same as the main window: F11 and double click toggle fullscreen.
+        WM_KEYUP if wparam.0 as u16 == VK_F11.0 => {
+            note(|e| e.toggle_fullscreen = true);
+            LRESULT(0)
+        }
+        WM_LBUTTONDBLCLK => {
+            note(|e| e.toggle_fullscreen = true);
+            LRESULT(0)
+        }
         // On release: the main window takes the focus back to show the menu,
         // and would see a key that is still held as a second Esc press.
         WM_KEYUP if wparam.0 as u16 == VK_ESCAPE.0 => {
@@ -305,6 +331,8 @@ fn create_window() -> Result<HWND, String> {
     unsafe {
         let instance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
         let class = WNDCLASSW {
+            // Double clicks toggle fullscreen.
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
             lpszClassName: w!("cc3dsfs_hdr"),
@@ -356,6 +384,9 @@ fn run(rx: Receiver<Command>, events: &dyn Fn(HdrEvent), refresh_hz: &AtomicU32)
         if window_events.screenshot {
             events(HdrEvent::Screenshot);
         }
+        if window_events.toggle_fullscreen {
+            events(HdrEvent::ToggleFullscreen);
+        }
         for c in window_events.keys {
             events(HdrEvent::Key(c.to_string()));
         }
@@ -391,7 +422,7 @@ fn run(rx: Receiver<Command>, events: &dyn Fn(HdrEvent), refresh_hz: &AtomicU32)
                         Some(d) if d.hdr_enabled => peak_nits = d.max_nits.max(100.0),
                         _ => events(HdrEvent::Error("This display is not in HDR mode. Turn on \"Use HDR\" in Windows display settings.".into())),
                     }
-                    PREVIEW.with(|p| p.set(false));
+                    MODE.with(|m| m.set(Mode::Fullscreen));
                     SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, WS_EX_APPWINDOW.0 as isize);
                     let _ = SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_SHOWWINDOW);
@@ -399,13 +430,13 @@ fn run(rx: Receiver<Command>, events: &dyn Fn(HdrEvent), refresh_hz: &AtomicU32)
                     visible = true;
                     dirty = true;
                 },
-                Command::Preview { owner, rect: [x, y, w, h] } => unsafe {
+                Command::Preview { owner, rect: [x, y, w, h], mode } => unsafe {
                     let monitor = MonitorFromPoint(POINT { x: x + w / 2, y: y + h / 2 }, MONITOR_DEFAULTTONEAREST);
                     if let Some(d) = display_for_monitor(monitor).filter(|d| d.hdr_enabled) {
                         peak_nits = d.max_nits.max(100.0);
                     }
                     // Owned by the main window, so it stays above it while the menu has focus.
-                    PREVIEW.with(|p| p.set(true));
+                    MODE.with(|m| m.set(mode));
                     SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
                     // A tool window, so it adds no taskbar button (which made
                     // Windows show the taskbar over the fullscreen menu).
@@ -854,7 +885,7 @@ impl Renderer {
         let rect = |p: Option<layout::Placement>| p.map(|p| [p.x, p.y, p.w, p.h]).unwrap_or_default();
         // Text goes where the Slint window shows it: the message centred near
         // the top, stats in the top-left corner. Not over the menu's preview.
-        let show_overlays = !PREVIEW.with(|p| p.get());
+        let show_overlays = MODE.with(|m| m.get()) != Mode::Preview;
         let overlay_rect = |slot: usize, centred: bool| match &self.overlays[slot] {
             Some(t) if show_overlays => {
                 let (w, h) = (t.width as f32, t.height as f32);

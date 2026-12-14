@@ -40,9 +40,10 @@ struct App {
     hdr: RefCell<Option<hdr::HdrOutput>>,
     #[cfg(windows)]
     hdr_visible: Cell<bool>,
-    /// Where the HDR window sits over the live preview (None when fullscreen or hidden).
+    /// Where the HDR window sits over the main window: the live preview, or
+    /// the game in window mode (None when fullscreen or hidden).
     #[cfg(windows)]
-    hdr_preview: Cell<Option<[i32; 4]>>,
+    hdr_preview: Cell<Option<(hdr::Mode, [i32; 4])>>,
     capture: CaptureManager,
     audio: RefCell<AudioOutput>,
     settings: RefCell<Settings>,
@@ -313,7 +314,21 @@ impl App {
         (w > 0 && h > 0).then_some((hwnd, [x, y, w, h]))
     }
 
-    /// Put the HDR window fullscreen (menu closed), over the live preview
+    /// Main window handle and desktop rect of its whole client area, unless minimized.
+    #[cfg(windows)]
+    fn hdr_window_target(&self) -> Option<(isize, [i32; 4])> {
+        let window = self.ui.window();
+        if window.is_minimized() || !window.is_visible() {
+            return None;
+        }
+        let hwnd = self.main_hwnd()?;
+        let (x, y) = hdr::client_origin(hwnd);
+        let size = window.size();
+        (size.width > 0 && size.height > 0).then_some((hwnd, [x, y, size.width as i32, size.height as i32]))
+    }
+
+    /// Put the HDR window fullscreen (menu closed, main window fullscreen),
+    /// over the main window (menu closed, window mode), over the live preview
     /// (a page with a preview open), or hide it. Cheap when nothing changed,
     /// so it also runs on a timer to follow page changes and window moves.
     fn place_hdr(&self) {
@@ -322,24 +337,46 @@ impl App {
             let hdr = self.hdr.borrow();
             let Some(output) = hdr.as_ref() else { return };
             let connected = self.connected.borrow().is_some();
-            let fullscreen = connected && !self.menu_shown.get();
-            let preview = if connected && !fullscreen { self.hdr_preview_target() } else { None };
+            let game = connected && !self.menu_shown.get();
+            let fullscreen = game && self.ui.window().is_fullscreen();
+            let preview = if !connected || fullscreen {
+                None
+            } else if game {
+                self.hdr_window_target().map(|(owner, rect)| (owner, hdr::Mode::Windowed, rect))
+            } else {
+                self.hdr_preview_target().map(|(owner, rect)| (owner, hdr::Mode::Preview, rect))
+            };
             let previous = self.hdr_preview.get();
             if fullscreen {
                 if !self.hdr_visible.get() || previous.is_some() {
                     let (x, y) = self.window_centre();
                     output.show(x, y);
                 }
-            } else if let Some((owner, rect)) = preview {
-                if previous != Some(rect) {
-                    output.preview(owner, rect);
+            } else if let Some((owner, mode, rect)) = preview {
+                if !self.hdr_visible.get() || previous != Some((mode, rect)) {
+                    output.preview(owner, rect, mode);
                 }
             } else if self.hdr_visible.get() {
                 output.hide();
             }
             self.hdr_visible.set(fullscreen || preview.is_some());
-            self.hdr_preview.set(preview.map(|(_, rect)| rect));
+            self.hdr_preview.set(preview.map(|(_, mode, rect)| (mode, rect)));
         }
+    }
+
+    /// Switch the main window between fullscreen and window mode.
+    fn toggle_fullscreen(&self) {
+        if self.kiosk {
+            return;
+        }
+        let window = self.ui.window();
+        let fullscreen = !window.is_fullscreen();
+        window.set_fullscreen(fullscreen);
+        self.ui.set_fullscreen(fullscreen);
+        self.settings.borrow_mut().fullscreen = fullscreen;
+        self.schedule_save();
+        // The HDR window follows: fullscreen, or over the window.
+        self.place_hdr();
     }
 
     #[cfg(windows)]
@@ -362,6 +399,7 @@ impl App {
             hdr::HdrEvent::Key(text) => {
                 self.ui.invoke_hotkey(text.into());
             }
+            hdr::HdrEvent::ToggleFullscreen => self.toggle_fullscreen(),
             hdr::HdrEvent::Error(e) => self.toast(&e),
         }
     }
@@ -912,17 +950,7 @@ fn main() -> Result<(), slint::PlatformError> {
         })
     });
 
-    ui.on_toggle_fullscreen(|| {
-        with_app(|app| {
-            if app.kiosk {
-                return;
-            }
-            let window = app.ui.window();
-            let fullscreen = !window.is_fullscreen();
-            window.set_fullscreen(fullscreen);
-            app.ui.set_fullscreen(fullscreen);
-        })
-    });
+    ui.on_toggle_fullscreen(|| with_app(|app| app.toggle_fullscreen()));
 
     ui.on_save_profile(|slot| {
         with_app(|app| {
@@ -941,6 +969,11 @@ fn main() -> Result<(), slint::PlatformError> {
             {
                 let current = app.settings.borrow();
                 (new.window, new.bottom_window, new.fullscreen) = (current.window, current.bottom_window, current.fullscreen);
+            }
+            // The kiosk has no second window: a profile saved on a PC with
+            // split windows would otherwise hide the bottom screen.
+            if app.kiosk {
+                new.split_windows = false;
             }
             let previous = app.settings.replace(new);
             app.push_settings_to_ui();
@@ -1053,16 +1086,12 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Keep the HDR window over the live preview as pages open and close and
-    // the window moves or resizes.
+    // Keep the HDR window over the live preview or the game as pages open and
+    // close and the window moves, resizes or changes mode.
     let hdr_timer = slint::Timer::default();
     if cfg!(windows) {
         hdr_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), || {
-            with_app(|app| {
-                if app.menu_shown.get() {
-                    app.place_hdr();
-                }
-            })
+            with_app(|app| app.place_hdr())
         });
     }
 
