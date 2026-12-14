@@ -126,11 +126,12 @@ A screen filter darkens the picture. The Morph 4K and RetroTINK 4K make up for t
 
 Turn on **Video → HDR output**.
 
-- While you're capturing with the menu closed, cc3dsfs shows the game in an HDR window, fullscreen on the same monitor.
+- While you're capturing with the menu closed, cc3dsfs shows the game in an HDR window. It follows the main window: fullscreen on the same monitor when cc3dsfs is fullscreen, and over the game area of the window in window mode.
 - The live preview next to the Layout, Video, 3D and Presets pages is in HDR too, so you can tune the filter and brightness while you watch.
 - **HDR brightness** sets the white level in nits (default 300). cc3dsfs then raises it further, by however much the screen filter darkens the picture.
 - Highlights roll off softly below the monitor's peak brightness instead of clipping.
 - **Esc** or a right click in the HDR window opens the HOME Menu. Closing the menu brings the HDR window back.
+- **F11** or a double click in the HDR window switches between fullscreen and window mode.
 
 It needs Windows' **Use HDR** setting on for that monitor. The Video page shows whether it is, and the monitor's peak brightness.
 
