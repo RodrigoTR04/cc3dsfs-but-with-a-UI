@@ -710,6 +710,9 @@ impl App {
                     ui.set_status_message(reason.as_str().into());
                 } else if was_connected {
                     ui.set_status_message("Disconnected".into());
+                } else {
+                    // An open cancelled by Disconnect: don't leave "Connecting to…".
+                    ui.set_status_message(SharedString::new());
                 }
                 self.clear_screens();
                 self.update_hdr();

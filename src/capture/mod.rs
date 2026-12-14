@@ -240,14 +240,16 @@ impl CaptureManager {
     /// Keeps retrying (and reconnects after unplugging) until [`Self::disconnect`].
     pub fn connect(&self, serial: Option<String>) {
         *self.shared.wanted_serial.lock().unwrap() = serial;
-        self.shared.want_connected.store(true, Ordering::Relaxed);
-        self.shared.running.store(false, Ordering::Relaxed);
+        // SeqCst with the worker's start check (see `worker`): a request is
+        // never lost while a board is still opening.
+        self.shared.want_connected.store(true, Ordering::SeqCst);
+        self.shared.running.store(false, Ordering::SeqCst);
         let _ = self.tx.send(Command::Wake);
     }
 
     pub fn disconnect(&self) {
-        self.shared.want_connected.store(false, Ordering::Relaxed);
-        self.shared.running.store(false, Ordering::Relaxed);
+        self.shared.want_connected.store(false, Ordering::SeqCst);
+        self.shared.running.store(false, Ordering::SeqCst);
         let _ = self.tx.send(Command::Wake);
     }
 
@@ -312,7 +314,19 @@ fn worker(shared: Arc<Shared>, rx: Receiver<Command>, audio: Arc<AudioQueue>, ev
                 }
             }
             if let Some((info, mut session)) = opened {
-                shared.running.store(true, Ordering::Relaxed);
+                // Opening can take seconds (a new DS board's firmware upload).
+                // A Disconnect, or a choice of another board, made meanwhile
+                // must win: set running first, then check that this board is
+                // still wanted. A request after the check clears running again.
+                shared.running.store(true, Ordering::SeqCst);
+                let still_wanted = shared.want_connected.load(Ordering::SeqCst)
+                    && shared.wanted_serial.lock().unwrap().as_ref().is_none_or(|s| *s == info.serial);
+                if !still_wanted {
+                    shared.running.store(false, Ordering::SeqCst);
+                    drop(session);
+                    events(Event::Disconnected(None));
+                    continue;
+                }
                 events(Event::Connected { info, can_3d: session.can_3d(), board_3d: session.board_has_3d() });
                 let result = session.run(&output);
                 shared.running.store(false, Ordering::Relaxed);
