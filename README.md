@@ -120,9 +120,9 @@ The filter follows each screen's own pixels. It stays aligned in every layout an
 
 It needs each 3DS pixel to be at least 2 screen pixels. Between 2 and 3, where a soft grid would cause moiré, the LCD grid and scanlines are drawn as thin 1-pixel lines instead. A small bottom screen in a side-by-side layout gets this. Below 2 the filter turns itself off. In practice it needs a large window or fullscreen on a 1440p or 4K display.
 
-### HDR output (Windows)
+### HDR output (Windows and Linux on Wayland)
 
-A screen filter darkens the picture. The Morph 4K and RetroTINK 4K make up for that with HDR injection: they send the game to the TV as HDR, so it can be brighter than normal (SDR) white. cc3dsfs can do the same on Windows.
+A screen filter darkens the picture. The Morph 4K and RetroTINK 4K make up for that with HDR injection: they send the game to the TV as HDR, so it can be brighter than normal (SDR) white. cc3dsfs can do the same on Windows, and on Linux desktops running Wayland.
 
 Turn on **Video → HDR output**.
 
@@ -134,6 +134,13 @@ Turn on **Video → HDR output**.
 - **F11** or a double click in the HDR window switches between fullscreen and window mode.
 
 It needs Windows' **Use HDR** setting on for that monitor. The Video page shows whether it is, and the monitor's peak brightness.
+
+On Linux:
+
+- It needs a Wayland session whose compositor supports colour management (KDE Plasma 6, or GNOME 48 or newer), Vulkan, and Mesa 25.1 or newer (or another Vulkan driver with HDR colour spaces on Wayland). X11 has no HDR.
+- Turn on HDR for the monitor in the desktop's display settings (KDE: **System Settings → Display & Monitor → High Dynamic Range**). The Video page shows whether it is on, and the peak brightness the desktop reports.
+- The HDR picture is part of the main window, so keys and clicks go to cc3dsfs as usual.
+- **HDR brightness** is relative to the desktop's own SDR white: the desktop shows 203 nits (the HDR reference white) at its SDR brightness setting, and the rest in proportion. Set the SDR brightness in the display settings to what you want normal white to be; 300 nits is then about 1.5 times as bright.
 
 Measured on a 4K HDR monitor, with the Top screen preset, the LCD grid at 30%, and the same frames in both runs:
 
@@ -209,7 +216,7 @@ Tests: `cargo test`. Debug builds also have a fake board for trying out layouts 
 
 On Linux it is installed as **cc3dsfs Revamped** (command `cc3dsfs-revamped`, settings in `~/.config/cc3dsfs-revamped`), so it doesn't clash with the original cc3dsfs if you have that installed too. Settings from earlier builds in `~/.config/cc3dsfs` are copied over on first start.
 
-cc3dsfs runs as a normal window on Linux desktops, on X11 or Wayland (KDE Plasma, GNOME and others). Everything works as on Windows, including split windows, screenshots to the clipboard, VSync, black frame insertion, controllers and two boards at once. HDR output is Windows only for now.
+cc3dsfs runs as a normal window on Linux desktops, on X11 or Wayland (KDE Plasma, GNOME and others). Everything works as on Windows, including split windows, screenshots to the clipboard, VSync, black frame insertion, controllers and two boards at once. HDR output needs Wayland (see [HDR output](#hdr-output-windows-and-linux-on-wayland)).
 
 ### Install
 
@@ -319,7 +326,7 @@ New 3DS XL and older 3DS/DS boards work out of the box. They use the same direct
 - `src/view.rs`: crop table and rotation.
 - `src/presets.rs`: the Game Sack and Morph 4K presets.
 - `src/layout.rs`: screen placement maths, shared with the HDR window.
-- `src/hdr.rs`, `src/hdr.hlsl`: the Windows HDR output window (Direct3D 11, scRGB).
+- `src/hdr/`: HDR output. `mod.rs` has the shared filter maths and shader parameters; `d3d11.rs` and `d3d11.hlsl` the Windows window (Direct3D 11, scRGB); `wayland.rs` and `vulkan.wgsl` the Linux one (a Vulkan subsurface on Wayland, HDR10 or scRGB).
 - `src/desktop.rs`: Linux desktop helpers (X11 or Wayland, monitors, VSync).
 - `src/bfi.rs`: black frame insertion timing, shared by the Slint and HDR windows.
 - `assets/`: the app icon.
