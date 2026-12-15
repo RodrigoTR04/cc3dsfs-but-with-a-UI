@@ -35,6 +35,11 @@ struct App {
     /// Second window for split mode. Not created in kiosk mode, where the
     /// display backend drives a single fullscreen output.
     bottom: Option<BottomWindow>,
+    /// The pop-out HOME Menu ("Menu in its own window"): a second AppWindow
+    /// that only shows the menu. Not created in kiosk mode.
+    menu_win: Option<AppWindow>,
+    /// Whether the pop-out menu window is open.
+    popout_open: Cell<bool>,
     kiosk: bool,
     /// Whether the HOME Menu (or a page) is showing over the capture.
     menu_shown: Cell<bool>,
@@ -93,10 +98,23 @@ impl App {
         self.connected.borrow().as_ref().is_none_or(|d| d.board.is_3ds())
     }
 
-    /// Copy settings into the UI properties.
+    /// The main window, and the pop-out menu window if there is one.
+    fn windows(&self) -> impl Iterator<Item = &AppWindow> {
+        std::iter::once(&self.ui).chain(self.menu_win.as_ref())
+    }
+
+    /// Copy settings into the UI properties of every window.
     fn push_settings_to_ui(&self) {
+        for ui in self.windows() {
+            self.push_settings_to(ui);
+        }
+        self.refresh_crops();
+        self.push_view_layout();
+    }
+
+    /// Copy settings into one window's UI properties.
+    fn push_settings_to(&self, ui: &AppWindow) {
         let s = self.settings.borrow();
-        let ui = &self.ui;
         ui.set_layout(s.layout.clamp(0, 5));
         ui.set_bottom_scale(s.bottom_scale);
         ui.set_screen_offset(s.screen_offset);
@@ -120,6 +138,7 @@ impl App {
         ui.set_show_stats(s.show_stats);
         ui.set_audio_delay(s.audio_delay_ms.clamp(0, audio::MAX_DELAY_MS) as f32);
         ui.set_split_windows(s.split_windows);
+        ui.set_menu_window(s.menu_window);
         ui.set_auto_connect(s.auto_connect);
         ui.set_theme(s.theme);
         ui.set_filter_style(s.filter_style.clamp(0, 3));
@@ -132,9 +151,6 @@ impl App {
         let devices = self.audio_devices.borrow();
         let index = devices.iter().position(|d| *d == s.audio_device).unwrap_or(0);
         ui.set_audio_device_index(index as i32);
-        drop(s);
-        self.refresh_crops();
-        self.push_view_layout();
     }
 
     /// The arrangement and offset the screens are drawn with (tate mode turns them).
@@ -144,9 +160,8 @@ impl App {
         self.ui.set_view_offset(offset);
     }
 
-    /// Read the UI properties back into settings.
-    fn pull_settings_from_ui(&self) {
-        let ui = &self.ui;
+    /// Read a window's UI properties back into settings.
+    fn pull_settings_from_ui(&self, ui: &AppWindow) {
         let mut s = self.settings.borrow_mut();
         s.layout = ui.get_layout();
         s.bottom_scale = ui.get_bottom_scale();
@@ -158,6 +173,7 @@ impl App {
         s.bottom_rotation = ui.get_bottom_rotation();
         s.tate = ui.get_tate();
         s.game_crops = ui.get_game_crops();
+        s.menu_window = ui.get_menu_window() && !self.kiosk;
         if self.is_3ds() {
             s.crop_3ds = ui.get_crop_index();
         } else {
@@ -188,14 +204,25 @@ impl App {
         s.audio_device = if index == 0 { String::new() } else { self.audio_devices.borrow().get(index).cloned().unwrap_or_default() };
     }
 
+    /// Which profile slots have a saved profile, in every window.
+    fn refresh_profiles(&self) {
+        let exists = ModelRc::new(VecModel::from((0..NUM_PROFILES).map(Settings::profile_exists).collect::<Vec<_>>()));
+        for ui in self.windows() {
+            ui.set_profile_exists(exists.clone());
+        }
+    }
+
     fn refresh_crops(&self) {
         let s = self.settings.borrow();
         let is_3ds = self.is_3ds();
         let names: Vec<String> = view::crops(is_3ds, s.game_crops).iter().map(|c| c.name.to_string()).collect();
         let saved = if is_3ds { s.crop_3ds } else { s.crop_ds };
         let index = saved.clamp(0, names.len() as i32 - 1);
-        self.ui.set_crop_names(string_model(names));
-        self.ui.set_crop_index(index);
+        let names = string_model(names);
+        for ui in self.windows() {
+            ui.set_crop_names(names.clone());
+            ui.set_crop_index(index);
+        }
     }
 
     /// Apply settings that need more than a property change.
@@ -222,6 +249,9 @@ impl App {
         }
         if s.split_windows != previous.split_windows {
             self.update_split_window();
+        }
+        if s.menu_window != previous.menu_window {
+            self.switch_menu_window(s.menu_window);
         }
         self.sync_bottom_window();
         self.update_hdr();
@@ -555,13 +585,144 @@ impl App {
         }
     }
 
-    /// Press and release `key` in the main window, as if typed.
+    /// Press and release `key` in the window with the menu (the pop-out
+    /// menu window while it is open), as if typed.
     fn send_key(&self, key: slint::platform::Key) {
+        self.send_key_to(self.menu_ui(), key);
+    }
+
+    fn send_key_to(&self, ui: &AppWindow, key: slint::platform::Key) {
         use slint::platform::WindowEvent;
         let text = SharedString::from(key);
-        let window = self.ui.window();
+        let window = ui.window();
         window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    /// The window showing the menu: the pop-out one while it is open.
+    fn menu_ui(&self) -> &AppWindow {
+        match &self.menu_win {
+            Some(menu) if self.popout_open.get() => menu,
+            _ => &self.ui,
+        }
+    }
+
+    /// Open or close the pop-out menu window. Both windows' `menu-open`
+    /// follow it, so Esc and the HOME button in either one toggle it. Slint
+    /// reports `menu-open` changes later (`popout-menu`), so they must always
+    /// agree with this state, or a late report would undo it.
+    fn set_popout_open(&self, open: bool) {
+        let Some(menu) = &self.menu_win else { return };
+        if self.popout_open.get() == open {
+            return;
+        }
+        self.popout_open.set(open);
+        self.ui.set_menu_open(open);
+        menu.set_menu_open(open);
+        if open {
+            self.sync_menu_window();
+            let saved = self.settings.borrow().menu_window_geometry.filter(|g| g.width >= 200 && g.height >= 150);
+            if saved.is_none() && !menu.window().is_visible() && self.settings.borrow().menu_window_geometry.is_none() {
+                // First time: smaller than the game window, so the game
+                // stays in view beside it.
+                menu.window().set_size(slint::LogicalSize::new(600.0, 660.0));
+            }
+            if let Some(g) = saved {
+                menu.window().set_size(slint::PhysicalSize::new(g.width, g.height));
+                #[cfg(target_os = "linux")]
+                let place = desktop::positions_work(self.ui.window());
+                #[cfg(not(target_os = "linux"))]
+                let place = true;
+                if place {
+                    menu.window().set_position(slint::PhysicalPosition::new(g.x, g.y));
+                }
+            }
+            if let Err(e) = menu.show() {
+                self.toast(&format!("Window error: {e}"));
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let weak = menu.as_weak();
+                desktop::when_created(
+                    {
+                        let weak = weak.clone();
+                        move || weak.upgrade().is_some_and(|m| desktop::protocol(m.window()).is_some())
+                    },
+                    move || {
+                        if let Some(menu) = weak.upgrade() {
+                            desktop::bring_onscreen(menu.window());
+                        }
+                    },
+                );
+            }
+            self.refresh_hdr_status();
+            self.sync_menu_window();
+        } else {
+            self.remember_geometry();
+            let _ = menu.hide();
+            menu.set_page(SharedString::new());
+            self.schedule_save();
+        }
+    }
+
+    /// "Menu in its own window" was switched on or off: move the open menu
+    /// (and its page) to the other window.
+    fn switch_menu_window(&self, on: bool) {
+        let Some(menu) = &self.menu_win else { return };
+        // Both windows know first, so neither reports its own menu-open
+        // change below as opening or closing the pop-out.
+        for ui in self.windows() {
+            ui.set_menu_window(on);
+        }
+        if on {
+            let page = self.ui.get_page();
+            let was_open = self.ui.get_menu_open() || self.connected.borrow().is_none();
+            self.ui.set_page(SharedString::new());
+            self.ui.set_menu_open(false);
+            if was_open {
+                menu.set_page(page);
+                self.set_popout_open(true);
+            }
+        } else {
+            let page = menu.get_page();
+            let was_open = self.popout_open.get();
+            self.set_popout_open(false);
+            if was_open {
+                self.ui.set_menu_open(true);
+                self.ui.set_page(page);
+                let _ = self.ui.show();
+            }
+        }
+    }
+
+    /// Copy what the main window knows (connection, devices, clock, status
+    /// texts…) to the pop-out menu window. Settings go through
+    /// `push_settings_to`.
+    fn sync_menu_window(&self) {
+        let (Some(menu), ui) = (&self.menu_win, &self.ui) else { return };
+        if !self.popout_open.get() {
+            return;
+        }
+        menu.set_connected(ui.get_connected());
+        menu.set_connecting(ui.get_connecting());
+        menu.set_is_3ds(ui.get_is_3ds());
+        menu.set_can_3d(ui.get_can_3d());
+        menu.set_no_3d_reason(ui.get_no_3d_reason());
+        menu.set_device_name(ui.get_device_name());
+        menu.set_device_driver(ui.get_device_driver());
+        menu.set_status_message(ui.get_status_message());
+        menu.set_clock(ui.get_clock());
+        menu.set_fps(ui.get_fps());
+        menu.set_devices(ui.get_devices());
+        menu.set_audio_devices(ui.get_audio_devices());
+        menu.set_profile_exists(ui.get_profile_exists());
+        menu.set_toast(ui.get_toast());
+        menu.set_presets(ui.get_presets());
+        menu.set_hdr_supported(ui.get_hdr_supported());
+        menu.set_hdr_status(ui.get_hdr_status());
+        menu.set_bfi_status(ui.get_bfi_status());
+        menu.set_vsync_supported(ui.get_vsync_supported());
+        menu.set_fullscreen(ui.get_fullscreen());
     }
 
     /// A controller button: the same keys as the keyboard, see `gamepad.rs`.
@@ -569,7 +730,7 @@ impl App {
         use gamepad::Action;
         use slint::platform::Key;
         // From now on, the menu and pages open with their first item focused.
-        self.ui.set_nav_used(true);
+        self.menu_ui().set_nav_used(true);
         match action {
             Action::Up => self.send_key(Key::UpArrow),
             Action::Down => self.send_key(Key::DownArrow),
@@ -579,6 +740,7 @@ impl App {
             Action::Back => self.send_key(Key::Escape),
             Action::Previous => self.send_key(Key::Backtab),
             Action::Next => self.send_key(Key::Tab),
+            Action::Menu if self.settings.borrow().menu_window && self.menu_win.is_some() => self.set_popout_open(!self.popout_open.get()),
             Action::Menu => self.ui.invoke_menu_button(),
             Action::Screenshot => self.take_screenshot(),
         }
@@ -586,6 +748,9 @@ impl App {
 
     fn toast(&self, message: &str) {
         self.ui.set_toast(message.into());
+        if let Some(menu) = &self.menu_win {
+            menu.set_toast(message.into());
+        }
         self.sync_hdr_overlay();
         let weak = self.ui.as_weak();
         let message = SharedString::from(message);
@@ -593,7 +758,12 @@ impl App {
             if let Some(ui) = weak.upgrade() {
                 if ui.get_toast() == message {
                     ui.set_toast(SharedString::new());
-                    with_app(|app| app.sync_hdr_overlay());
+                    with_app(|app| {
+                        if let Some(menu) = &app.menu_win {
+                            menu.set_toast(SharedString::new());
+                        }
+                        app.sync_hdr_overlay();
+                    });
                 }
             }
         });
@@ -731,6 +901,11 @@ impl App {
         if let Some(bottom) = &self.bottom {
             if s.split_windows && bottom.window().is_visible() {
                 s.bottom_window = geometry(bottom.window(), s.bottom_window);
+            }
+        }
+        if let Some(menu) = &self.menu_win {
+            if self.popout_open.get() && menu.window().is_visible() {
+                s.menu_window_geometry = geometry(menu.window(), s.menu_window_geometry);
             }
         }
     }
@@ -970,9 +1145,18 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = slint::set_xdg_app_id("cc3dsfs-revamped");
     }
     let bottom = if kiosk { None } else { Some(BottomWindow::new()?) };
+    // The pop-out menu: the same window component, showing only the menu.
+    let menu_win = if kiosk {
+        None
+    } else {
+        let menu = AppWindow::new()?;
+        menu.set_menu_only(true);
+        Some(menu)
+    };
     let mut settings = Settings::load();
     if kiosk {
         settings.split_windows = false;
+        settings.menu_window = false;
     }
     ui.set_kiosk(kiosk);
     ui.set_hdr_supported(cfg!(windows) && !kiosk);
@@ -998,8 +1182,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = Rc::new(App {
         ui: ui.clone_strong(),
         bottom: bottom.as_ref().map(|b| b.clone_strong()),
+        menu_win: menu_win.as_ref().map(|m| m.clone_strong()),
+        popout_open: Cell::new(false),
         kiosk,
-        menu_shown: Cell::new(true),
+        // With the menu in its own window, the main window shows the game
+        // from the start (and never reports a menu over it).
+        menu_shown: Cell::new(!settings.menu_window),
         #[cfg(any(windows, target_os = "linux"))]
         hdr: RefCell::new(None),
         #[cfg(any(windows, target_os = "linux"))]
@@ -1053,64 +1241,16 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_presets(ModelRc::new(VecModel::from(
         presets::PRESETS.iter().map(|p| DeviceItem { name: p.name.into(), detail: p.hint.into() }).collect::<Vec<_>>(),
     )));
-    ui.set_profile_exists(ModelRc::new(VecModel::from((0..NUM_PROFILES).map(Settings::profile_exists).collect::<Vec<_>>())));
-
-    ui.on_settings_changed(|| {
-        with_app(|app| {
-            let previous = app.settings.borrow().clone();
-            app.pull_settings_from_ui();
-            app.apply_settings(&previous);
-        })
-    });
-
-    ui.on_connect_device(|index| {
-        with_app(|app| {
-            let serial = app.devices.borrow().get(index as usize).map(|d| d.serial.clone());
-            app.capture.connect(serial);
-        })
-    });
-
-    ui.on_disconnect(|| with_app(|app| app.capture.disconnect()));
-
-    ui.on_menu_visibility_changed(|shown| {
-        with_app(|app| {
-            // Opened while the HDR window had the screen (a controller, or a
-            // shortcut typed there): take the focus back, or Windows shows the
-            // taskbar over the fullscreen menu.
-            #[cfg(windows)]
-            if shown && !app.menu_shown.get() && app.hdr_visible.get() && app.hdr_preview.get().is_none() {
-                let _ = app.ui.show();
-                if let Some(hwnd) = app.main_hwnd() {
-                    hdr::activate(hwnd);
-                }
-            }
-            app.menu_shown.set(shown);
-            if shown {
-                app.refresh_hdr_status();
-            }
-            app.update_hdr();
-        })
-    });
-
-    ui.on_toggle_fullscreen(|| with_app(|app| app.toggle_fullscreen()));
-
-    ui.on_save_profile(|slot| {
-        with_app(|app| {
-            let slot = slot as usize;
-            match app.settings.borrow().save_profile(slot) {
-                Ok(()) => app.toast(&format!("Profile {} saved", slot + 1)),
-                Err(e) => app.toast(&format!("Could not save profile: {e}")),
-            }
-            app.ui.set_profile_exists(ModelRc::new(VecModel::from((0..NUM_PROFILES).map(Settings::profile_exists).collect::<Vec<_>>())));
-        })
-    });
+    app.refresh_profiles();
 
     let load_settings = |mut new: Settings, message: String| {
         with_app(|app| {
-            // Where the windows are is not part of a profile or a reset.
+            // Where the windows are, and whether the menu has its own
+            // window, are not part of a profile or a reset.
             {
                 let current = app.settings.borrow();
-                (new.window, new.bottom_window, new.fullscreen) = (current.window, current.bottom_window, current.fullscreen);
+                (new.window, new.bottom_window, new.menu_window_geometry, new.fullscreen, new.menu_window) =
+                    (current.window, current.bottom_window, current.menu_window_geometry, current.fullscreen, current.menu_window);
             }
             // The kiosk has no second window: a profile saved on a PC with
             // split windows would otherwise hide the bottom screen.
@@ -1124,48 +1264,127 @@ fn main() -> Result<(), slint::PlatformError> {
         })
     };
 
-    ui.on_load_profile(move |slot| {
-        if let Some(profile) = Settings::load_profile(slot as usize) {
-            load_settings(profile, format!("Profile {} loaded", slot + 1));
-        }
-    });
-
-    ui.on_reset_settings(move || load_settings(Settings::default(), "Settings reset".into()));
-
-    ui.on_apply_preset(move |index| {
-        let Some(preset) = presets::PRESETS.get(index as usize) else { return };
-        let mut settings = None;
-        with_app(|app| settings = Some(app.settings.borrow().clone()));
-        if let Some(mut s) = settings {
-            preset.apply(&mut s);
-            load_settings(s, format!("{} applied", preset.name));
-        }
-    });
-
-    ui.on_screenshot(|| with_app(|app| app.take_screenshot()));
-    ui.on_notify(|message| with_app(|app| app.toast(&message)));
-    // Arrow keys and the D-pad move the focus with Tab / Shift+Tab, after
-    // the key that asked for it has been handled.
-    ui.on_nav_move(|direction| {
-        slint::Timer::single_shot(Duration::ZERO, move || {
-            with_app(|app| app.send_key(if direction < 0 { slint::platform::Key::Backtab } else { slint::platform::Key::Tab }))
+    // The main window and the pop-out menu window run the same menu, so
+    // they get the same handlers.
+    for (ui, is_menu) in std::iter::once((&ui, false)).chain(menu_win.as_ref().map(|m| (m, true))) {
+        let weak = ui.as_weak();
+        ui.on_settings_changed(move || {
+            let Some(source) = weak.upgrade() else { return };
+            with_app(|app| {
+                let previous = app.settings.borrow().clone();
+                app.pull_settings_from_ui(&source);
+                app.apply_settings(&previous);
+                // The other window shows the same settings.
+                let other = if is_menu { Some(&app.ui) } else { app.menu_win.as_ref() };
+                if let Some(other) = other {
+                    app.push_settings_to(other);
+                }
+                app.refresh_crops();
+            })
         });
-    });
 
-    ui.on_quit(|| {
-        with_app(|app| app.remember_geometry());
-        let _ = slint::quit_event_loop();
-    });
+        ui.on_connect_device(|index| {
+            with_app(|app| {
+                let serial = app.devices.borrow().get(index as usize).map(|d| d.serial.clone());
+                app.capture.connect(serial);
+            })
+        });
 
-    ui.on_power(|action| {
-        with_app(|app| {
-            // Don't lose a change made just before powering off.
-            app.save_now();
-            if let Err(e) = power_command(action.as_str()) {
-                app.toast(&format!("Could not {action}: {e}"));
+        ui.on_disconnect(|| with_app(|app| app.capture.disconnect()));
+
+        // Only the main window's menu covers the game.
+        if !is_menu {
+            ui.on_menu_visibility_changed(|shown| {
+                with_app(|app| {
+                    // Opened while the HDR window had the screen (a controller, or a
+                    // shortcut typed there): take the focus back, or Windows shows the
+                    // taskbar over the fullscreen menu.
+                    #[cfg(windows)]
+                    if shown && !app.menu_shown.get() && app.hdr_visible.get() && app.hdr_preview.get().is_none() {
+                        let _ = app.ui.show();
+                        if let Some(hwnd) = app.main_hwnd() {
+                            hdr::activate(hwnd);
+                        }
+                    }
+                    app.menu_shown.set(shown);
+                    if shown {
+                        app.refresh_hdr_status();
+                    }
+                    app.update_hdr();
+                })
+            });
+        }
+
+        ui.on_popout_menu(|open| with_app(|app| app.set_popout_open(open)));
+
+        ui.on_toggle_fullscreen(|| with_app(|app| app.toggle_fullscreen()));
+
+        ui.on_save_profile(|slot| {
+            with_app(|app| {
+                let slot = slot as usize;
+                match app.settings.borrow().save_profile(slot) {
+                    Ok(()) => app.toast(&format!("Profile {} saved", slot + 1)),
+                    Err(e) => app.toast(&format!("Could not save profile: {e}")),
+                }
+                app.refresh_profiles();
+            })
+        });
+
+        ui.on_load_profile(move |slot| {
+            if let Some(profile) = Settings::load_profile(slot as usize) {
+                load_settings(profile, format!("Profile {} loaded", slot + 1));
             }
-        })
-    });
+        });
+
+        ui.on_reset_settings(move || load_settings(Settings::default(), "Settings reset".into()));
+
+        ui.on_apply_preset(move |index| {
+            let Some(preset) = presets::PRESETS.get(index as usize) else { return };
+            let mut settings = None;
+            with_app(|app| settings = Some(app.settings.borrow().clone()));
+            if let Some(mut s) = settings {
+                preset.apply(&mut s);
+                load_settings(s, format!("{} applied", preset.name));
+            }
+        });
+
+        ui.on_screenshot(|| with_app(|app| app.take_screenshot()));
+        ui.on_notify(|message| with_app(|app| app.toast(&message)));
+        // Arrow keys and the D-pad move the focus with Tab / Shift+Tab, after
+        // the key that asked for it has been handled.
+        let weak = ui.as_weak();
+        ui.on_nav_move(move |direction| {
+            let weak = weak.clone();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let key = if direction < 0 { slint::platform::Key::Backtab } else { slint::platform::Key::Tab };
+                with_app(|app| app.send_key_to(&ui, key))
+            });
+        });
+
+        ui.on_quit(|| {
+            with_app(|app| app.remember_geometry());
+            let _ = slint::quit_event_loop();
+        });
+
+        ui.on_power(|action| {
+            with_app(|app| {
+                // Don't lose a change made just before powering off.
+                app.save_now();
+                if let Err(e) = power_command(action.as_str()) {
+                    app.toast(&format!("Could not {action}: {e}"));
+                }
+            })
+        });
+    }
+
+    if let Some(menu) = &menu_win {
+        // Closing the menu window closes the menu, like Resume.
+        menu.window().on_close_requested(|| {
+            with_app(|app| app.set_popout_open(false));
+            CloseRequestResponse::HideWindow
+        });
+    }
 
     ui.window().on_close_requested(|| {
         with_app(|app| app.remember_geometry());
@@ -1227,6 +1446,13 @@ fn main() -> Result<(), slint::PlatformError> {
             with_app(|app| app.pad_action(action));
         }
     });
+
+    // Keep the pop-out menu window's status (connection, clock, devices…)
+    // in step with the main window while it is open.
+    let menu_sync_timer = slint::Timer::default();
+    if menu_win.is_some() {
+        menu_sync_timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), || with_app(|app| app.sync_menu_window()));
+    }
 
     // Keep the HDR window over the live preview or the game as pages open and
     // close and the window moves, resizes or changes mode.

@@ -70,6 +70,11 @@ pub struct Settings {
     /// Last size and position of the main and split bottom windows.
     pub window: Option<WindowGeometry>,
     pub bottom_window: Option<WindowGeometry>,
+    /// Last size and position of the pop-out menu window.
+    pub menu_window_geometry: Option<WindowGeometry>,
+    /// Open the HOME Menu and settings in their own window, leaving the
+    /// main window to the game.
+    pub menu_window: bool,
     pub fullscreen: bool,
     pub split_windows: bool,
     pub auto_connect: bool,
@@ -121,6 +126,8 @@ impl Default for Settings {
             audio_delay_ms: 0,
             window: None,
             bottom_window: None,
+            menu_window_geometry: None,
+            menu_window: false,
             fullscreen: false,
             split_windows: false,
             auto_connect: true,
