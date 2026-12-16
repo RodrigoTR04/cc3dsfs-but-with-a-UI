@@ -191,6 +191,9 @@ export component GroupTitle inherits HorizontalLayout {
 export component GSwitch inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    // Left / Right flip the switch instead of setting off / on, for a
+    // two-value setting that used to cycle.
+    in property <bool> arrows-toggle;
     callback toggled;
     width: 42px;
     height: 24px;
@@ -224,8 +227,8 @@ export component GSwitch inherits Rectangle {
         enabled: root.enabled;
         focus-on-click: false;
         key-pressed(e) => {
-            if (e.text == Key.LeftArrow) { root.set(false); return accept; }
-            if (e.text == Key.RightArrow) { root.set(true); return accept; }
+            if (e.text == Key.LeftArrow) { root.set(root.arrows-toggle ? !root.checked : false); return accept; }
+            if (e.text == Key.RightArrow) { root.set(root.arrows-toggle ? !root.checked : true); return accept; }
             if (e.text == Key.Return || e.text == " ") { root.set(!root.checked); return accept; }
             reject
         }
@@ -471,6 +474,9 @@ export component GSlider inherits Rectangle {
         key-pressed(e) => {
             if (e.text == Key.LeftArrow) { root.nudge(-1); return accept; }
             if (e.text == Key.RightArrow) { root.nudge(1); return accept; }
+            // Enter does nothing here, as on the old setting rows (so Alt+Enter
+            // doesn't reach the window's fullscreen shortcut).
+            if (e.text == Key.Return || e.text == " ") { return accept; }
             reject
         }
         focus-gained => { Focus.report(root.absolute-position.y, root.height); }
@@ -894,7 +900,7 @@ export component RotateControl inherits Rectangle {
                 spacing: 2px;
                 Art {
                     width: 28px;
-                    item: root.pictures[Math.round(root.degrees / 90)];
+                    item: root.pictures[Math.mod(Math.mod(Math.round(root.degrees / 90), 4) + 4, 4)];
                     selected: true;
                     enabled: root.enabled;
                 }
@@ -1018,6 +1024,7 @@ export component GStepper inherits HorizontalLayout {
             key-pressed(e) => {
                 if (e.text == Key.LeftArrow) { root.nudge(-1); return accept; }
                 if (e.text == Key.RightArrow) { root.nudge(1); return accept; }
+                if (e.text == Key.Return || e.text == " ") { return accept; }
                 reject
             }
             focus-gained => { Focus.report(box.absolute-position.y, box.height); }
@@ -1090,6 +1097,7 @@ export component SwitchSetting inherits VerticalLayout {
     in property <string> key;
     in property <string> hint;
     in property <bool> enabled: true;
+    in property <bool> arrows-toggle;
     in-out property <bool> checked;
     callback toggled;
     padding-left: 14px;
@@ -1109,6 +1117,7 @@ export component SwitchSetting inherits VerticalLayout {
             GSwitch {
                 checked <=> root.checked;
                 enabled: root.enabled;
+                arrows-toggle: root.arrows-toggle;
                 toggled => { root.toggled(); }
             }
         }

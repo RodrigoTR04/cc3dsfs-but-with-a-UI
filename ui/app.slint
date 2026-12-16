@@ -310,8 +310,9 @@ export component AppWindow inherits Window {
         return id == "screens" ? "Screens" : id == "picture" ? "Picture" : id == "3d" ? "3D" : id == "window" ? "Window & speed"
             : id == "audio" ? "Audio" : id == "profiles" ? "Looks & profiles" : "Connection & app";
     }
-    // The profile slot picked on the Profiles page.
-    property <int> profile-slot: 0;
+    // The profile slot picked on the Profiles page. Rust carries it with
+    // the page when the menu moves between windows.
+    in-out property <int> profile-slot: 0;
 
     // Pictures for the picture buttons (shapes in a 40 x 30 box).
     property <[ChoiceItem]> layout-items: [
@@ -912,6 +913,7 @@ export component AppWindow inherits Window {
                                 key: "G";
                                 hint: "Colour correction: softer colours like the GBA's screen, for GBA and Virtual Console games";
                                 checked: root.color-correction == 1;
+                                arrows-toggle: true;
                                 toggled => {
                                     root.color-correction = self.checked ? 1 : 0;
                                     root.changed();
