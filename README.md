@@ -34,6 +34,7 @@ This is a Rust rewrite of [cc3dsfs](https://github.com/Lorenzooone/cc3dsfs) by L
   - Top above bottom, bottom above top, side by side (either order), top only or bottom only.
   - Adjustable bottom screen size, screen offset and gap between screens.
 - Split mode: the bottom screen opens in its own window, which you can put on a second monitor.
+- Menu in its own window (Layout page): the HOME Menu and settings open in a separate window, so the game keeps the whole main window and doesn't move. Esc, a right click, the HOME pill or Start / HOME on a controller open and close it; closing the window or Resume closes the menu. Settings changed there show on the game straight away. Not in the Pi kiosk.
 - Fullscreen, integer scaling and optional smoothing.
 - The built-in crops from the original (DS, GBA, Virtual Console), plus optional game-specific crops.
 - Screen rotation for each screen, and tate mode, which turns the whole console (both screens and the layout) for a monitor on its side or DS games held sideways.
