@@ -240,6 +240,24 @@ The installer:
 
 Remove it with `sudo ./linux/install.sh --uninstall`. Your settings in `~/.config/cc3dsfs-revamped` are kept.
 
+### AppImage
+
+The releases also have `cc3dsfs-revamped-<version>-x86_64.AppImage`, which runs on any x86_64 distribution with glibc 2.36 or newer without installing anything. Make it executable and run it:
+
+```
+chmod +x cc3dsfs-revamped-*-x86_64.AppImage
+./cc3dsfs-revamped-*-x86_64.AppImage
+```
+
+An AppImage can't add the udev rule the capture boards need. Install it once (it's attached to the release too):
+
+```
+sudo cp 70-cc3dsfs-revamped.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+```
+
+then unplug and replug the board. To build the AppImage yourself, run `linux/appimage.sh` after `cargo build --release`.
+
 ### Boards on Linux
 
 New 3DS XL and older 3DS/DS boards work out of the box, through direct USB access (the same code as WinUSB on Windows). FTDI's D3XX driver isn't needed.
@@ -333,7 +351,7 @@ New 3DS XL and older 3DS/DS boards work out of the box. They use the same direct
 - `assets/`: the app icon.
 - `ui/`: the Slint UI. `theme.slint` holds the 3DS-style components; `filter.slint` draws the screen filters; `app.slint` holds the windows and pages.
 - `pi/`: Raspberry Pi kiosk installer, launcher, systemd service and udev rules.
-- `linux/`: Linux desktop installer, menu entry and udev rules (all named `cc3dsfs-revamped`).
+- `linux/`: Linux desktop installer, AppImage build script, menu entry and udev rules (all named `cc3dsfs-revamped`).
 
 ## Not ported (yet)
 

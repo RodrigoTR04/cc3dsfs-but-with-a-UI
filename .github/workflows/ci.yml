@@ -35,7 +35,7 @@ jobs:
     - name: Install build dependencies
       run: |
         apt-get update
-        apt-get install -y --no-install-recommends build-essential pkg-config curl ca-certificates git \
+        apt-get install -y --no-install-recommends build-essential pkg-config curl ca-certificates git file \
           libasound2-dev libudev-dev libinput-dev libxkbcommon-dev libgbm-dev libdrm-dev libfontconfig1-dev
     - uses: actions/checkout@v4
     - uses: dtolnay/rust-toolchain@stable
@@ -56,6 +56,12 @@ jobs:
       with:
         name: cc3dsfs_linux_x86_64
         path: cc3dsfs-linux-x86_64.tar.gz
+    - name: AppImage
+      run: linux/appimage.sh
+    - uses: actions/upload-artifact@v4
+      with:
+        name: cc3dsfs_linux_x86_64_appimage
+        path: target/appimage/*.AppImage
 
   # Raspberry Pi (64-bit Raspberry Pi OS). Built on Debian Bookworm so the
   # binary also runs on older Pi OS releases (glibc 2.36).
