@@ -1,0 +1,1285 @@
+// "Graphite" settings panel: a dark column of settings docked beside the
+// live game, with an icon rail to switch pages. Each setting uses the
+// control that fits it: switches, segmented buttons, picture buttons,
+// sliders with a typed value, and drop-down lists.
+
+import { Theme, Nav, Icon } from "theme.slint";
+import { PixelFilter } from "filter.slint";
+
+export global G {
+    // Cosmo Black's accent is too dark to read on the dark panel.
+    out property <color> accent: Theme.index == 1 ? #a9b1bf : Theme.accent;
+    out property <color> rail: #15171b;
+    out property <color> panel: #1c1f25;
+    out property <color> raised: #23262d;
+    out property <color> ctl: #262a32;
+    out property <color> ctl-hover: #2f343e;
+    out property <color> edge: #383d48;
+    out property <color> line: #2a2e36;
+    out property <color> text: #e6e8ec;
+    out property <color> dim: #8b919c;
+    out property <color> sel: accent.with-alpha(0.2);
+    out property <length> radius: 7px;
+    out property <length> font-label: 13px;
+    out property <length> font-hint: 11.5px;
+}
+
+// Shapes for picture buttons, in a 40 x 30 box.
+// kind: 0 solid, 1 soft (the bottom screen), 2 outline (a hidden screen),
+// 3 filled with `color`, 4 circle filled with `color`.
+export struct MBox {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    kind: int,
+    color: color,
+}
+
+// One picture button: a label and either shapes or, with `filter` set,
+// a small scene with that screen filter drawn over it.
+export struct ChoiceItem {
+    label: string,
+    art: [MBox],
+    filter: int,
+}
+
+// Report the focused item so the settings list scrolls it into view.
+global Focus {
+    public function report(y: length, h: length) {
+        Nav.focus-y = y;
+        Nav.focus-h = h;
+        Nav.serial += 1;
+    }
+}
+
+component Ring inherits Rectangle {
+    border-width: 2px;
+    border-color: G.accent;
+    background: transparent;
+}
+
+// The picture inside a picture button.
+export component Art inherits Rectangle {
+    in property <ChoiceItem> item;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    clip: true;
+    property <float> s: Math.min(self.width / 1px / 40, self.height / 1px / 30);
+    property <length> ox: (self.width - 40 * s * 1px) / 2;
+    property <length> oy: (self.height - 30 * s * 1px) / 2;
+
+    if root.item.filter >= 0: Rectangle {
+        border-radius: 3px;
+        clip: true;
+        Rectangle {
+            height: parent.height * 0.62;
+            y: 0;
+            background: @linear-gradient(180deg, #7cc6f2 0%, #bfe5fb 100%);
+        }
+        Rectangle {
+            x: parent.width * 0.62;
+            y: parent.height * 0.12;
+            width: parent.width * 0.12;
+            height: self.width;
+            background: #ffd23f;
+        }
+        Rectangle {
+            y: parent.height * 0.62;
+            height: parent.height * 0.38;
+            background: #4caf50;
+        }
+        Rectangle {
+            x: parent.width * 0.4;
+            y: parent.height * 0.38;
+            width: parent.width * 0.1;
+            height: parent.height * 0.3;
+            background: #e23a2e;
+        }
+        PixelFilter {
+            columns: 20;
+            rows: 12;
+            filter-style: root.item.filter;
+            strength: 0.8;
+        }
+    }
+    for b in root.item.art: Rectangle {
+        x: root.ox + b.x * root.s * 1px;
+        y: root.oy + b.y * root.s * 1px;
+        width: b.w * root.s * 1px;
+        height: b.h * root.s * 1px;
+        border-radius: b.kind == 4 ? self.width / 2 : 1.5px;
+        background: b.kind == 2 ? transparent
+            : b.kind >= 3 ? b.color
+            : root.selected && root.enabled ? G.accent : G.dim;
+        opacity: b.kind == 1 ? 0.6 : 1;
+        border-width: b.kind == 2 ? 1px : 0;
+        border-color: G.dim;
+    }
+}
+
+// Label with an optional key badge, for the top line of a setting.
+component Label inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> key;
+    in property <bool> enabled: true;
+    spacing: 6px;
+    Text {
+        text: root.text;
+        color: G.text;
+        opacity: root.enabled ? 1 : 0.45;
+        font-size: G.font-label;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.key != "": VerticalLayout {
+        alignment: center;
+        Rectangle {
+            height: 16px;
+            width: key-text.preferred-width + 8px;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: G.edge;
+            key-text := Text {
+                text: root.key;
+                color: G.dim;
+                font-size: 10px;
+                font-weight: 600;
+            }
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}
+
+export component Hint inherits Text {
+    color: G.dim;
+    font-size: G.font-hint;
+    wrap: word-wrap;
+}
+
+// Section title: small accent capitals with a rule.
+export component GroupTitle inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-top: 14px;
+    padding-bottom: 2px;
+    spacing: 8px;
+    Text {
+        text: root.text;
+        color: G.accent;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 1px;
+            background: G.line;
+        }
+    }
+}
+
+// --- Controls -------------------------------------------------------------
+
+export component GSwitch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    // Left / Right flip the switch instead of setting off / on, for a
+    // two-value setting that used to cycle.
+    in property <bool> arrows-toggle;
+    callback toggled;
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.checked ? G.accent : G.edge;
+    opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: 120ms; }
+    function set(on: bool) {
+        if (root.enabled && root.checked != on) {
+            root.checked = on;
+            root.toggled();
+        }
+    }
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: #ffffff;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.set(!root.checked); }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.set(root.arrows-toggle ? !root.checked : false); return accept; }
+            if (e.text == Key.RightArrow) { root.set(root.arrows-toggle ? !root.checked : true); return accept; }
+            if (e.text == Key.Return || e.text == " ") { root.set(!root.checked); return accept; }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: -4px;
+        y: -4px;
+        width: root.width + 8px;
+        height: root.height + 8px;
+        border-radius: root.border-radius + 4px;
+    }
+}
+
+// Buttons in a row, one of them picked.
+export component GSeg inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> value;
+    in property <bool> enabled: true;
+    callback changed;
+    height: 30px;
+    border-radius: G.radius;
+    border-width: 1px;
+    border-color: G.edge;
+    background: G.ctl;
+    clip: true;
+    opacity: root.enabled ? 1 : 0.4;
+    function pick(i: int) {
+        if (root.enabled && i != root.value && i >= 0 && i < root.options.length) {
+            root.value = i;
+            root.changed();
+        }
+    }
+    HorizontalLayout {
+        for o[i] in root.options: Rectangle {
+            horizontal-stretch: 1;
+            background: i == root.value ? G.accent : seg-touch.has-hover && root.enabled ? G.ctl-hover : transparent;
+            if i > 0: Rectangle {
+                x: 0;
+                width: 1px;
+                background: G.edge;
+            }
+            Text {
+                x: 3px;
+                width: parent.width - 6px;
+                text: o;
+                color: i == root.value ? #ffffff : G.text;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            seg-touch := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.pick(i); }
+            }
+        }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.pick(root.value - 1); return accept; }
+            if (e.text == Key.RightArrow) { root.pick(root.value + 1); return accept; }
+            if (e.text == Key.Return || e.text == " ") { root.pick(Math.mod(root.value + 1, root.options.length)); return accept; }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: G.radius + 3px;
+    }
+}
+
+// Picture buttons in a grid, one of them picked.
+export component ChoiceGrid inherits Rectangle {
+    in property <[ChoiceItem]> items;
+    in property <int> columns: 3;
+    in-out property <int> value;
+    in property <bool> enabled: true;
+    in property <length> art-height: 30px;
+    callback changed;
+    property <length> gap: 6px;
+    property <int> rows: Math.ceil(root.items.length / root.columns);
+    property <length> cell-w: (root.width - (root.columns - 1) * root.gap) / root.columns;
+    property <length> cell-h: root.art-height + 26px;
+    height: root.rows * root.cell-h + (root.rows - 1) * root.gap;
+    opacity: root.enabled ? 1 : 0.4;
+    function pick(i: int) {
+        if (root.enabled && i != root.value && i >= 0 && i < root.items.length) {
+            root.value = i;
+            root.changed();
+        }
+    }
+    for it[i] in root.items: card := Rectangle {
+        property <bool> picked: i == root.value;
+        x: Math.mod(i, root.columns) * (root.cell-w + root.gap);
+        y: Math.floor(i / root.columns) * (root.cell-h + root.gap);
+        width: root.cell-w;
+        height: root.cell-h;
+        border-radius: G.radius;
+        border-width: 1.5px;
+        border-color: card.picked ? G.accent : card-touch.has-hover && root.enabled ? G.accent.with-alpha(0.5) : G.edge;
+        background: card.picked ? G.sel : G.ctl;
+        Art {
+            x: 5px;
+            y: 5px;
+            width: parent.width - 10px;
+            height: root.art-height;
+            item: it;
+            selected: card.picked;
+            enabled: root.enabled;
+        }
+        Text {
+            x: 3px;
+            y: root.art-height + 7px;
+            width: parent.width - 6px;
+            height: 16px;
+            text: it.label;
+            color: card.picked ? G.accent : G.text;
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        card-touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.pick(i); }
+        }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.pick(root.value - 1); return accept; }
+            if (e.text == Key.RightArrow) { root.pick(root.value + 1); return accept; }
+            if (e.text == Key.Return || e.text == " ") { root.pick(Math.mod(root.value + 1, root.items.length)); return accept; }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: -4px;
+        y: -4px;
+        width: root.width + 8px;
+        height: root.height + 8px;
+        border-radius: G.radius + 4px;
+    }
+}
+
+export component GSlider inherits Rectangle {
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <bool> enabled: true;
+    // Fill from the middle (for values around 0).
+    in property <bool> centre-mark;
+    callback changed;
+    height: 24px;
+    min-width: 60px;
+    horizontal-stretch: 1;
+    opacity: root.enabled ? 1 : 0.4;
+    property <float> t: Math.max(0, Math.min(1, (root.value - root.minimum) / (root.maximum - root.minimum)));
+    property <float> origin: root.centre-mark ? (0 - root.minimum) / (root.maximum - root.minimum) : 0;
+    public function nudge(steps: int) {
+        if (!root.enabled) { return; }
+        let v = Math.max(root.minimum, Math.min(root.maximum, Math.round(root.value / root.step + steps) * root.step));
+        if (v != root.value) {
+            root.value = v;
+            root.changed();
+        }
+    }
+    track := Rectangle {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 16px;
+        height: 4px;
+        border-radius: 2px;
+        background: G.edge;
+        Rectangle {
+            x: parent.width * Math.min(root.t, root.origin);
+            width: parent.width * Math.abs(root.t - root.origin);
+            border-radius: 2px;
+            background: G.accent;
+        }
+    }
+    if root.centre-mark: Rectangle {
+        x: track.x + track.width * root.origin - 1px;
+        y: 5px;
+        width: 2px;
+        height: parent.height - 10px;
+        background: G.dim;
+    }
+    Rectangle {
+        x: track.x + track.width * root.t - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #ffffff;
+        border-width: 3px;
+        border-color: G.accent;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        function update(px: length) {
+            let tt = Math.max(0, Math.min(1, (px - track.x) / track.width));
+            let v = Math.round((root.minimum + tt * (root.maximum - root.minimum)) / root.step) * root.step;
+            if (v != root.value) {
+                root.value = v;
+                root.changed();
+            }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                self.update(self.mouse-x);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                self.update(self.mouse-x);
+            }
+        }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.nudge(-1); return accept; }
+            if (e.text == Key.RightArrow) { root.nudge(1); return accept; }
+            // Enter does nothing here, as on the old setting rows (so Alt+Enter
+            // doesn't reach the window's fullscreen shortcut).
+            if (e.text == Key.Return || e.text == " ") { return accept; }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        border-radius: root.height / 2;
+    }
+}
+
+// A value you can also type: click to edit, Enter to set, Esc to cancel.
+// `scale` turns the value into what is shown (100 shows 0.5 as 50).
+export component GNumber inherits Rectangle {
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <float> scale: 1;
+    in property <string> suffix;
+    in property <bool> enabled: true;
+    callback changed;
+    width: 76px;
+    height: 24px;
+    border-radius: 5px;
+    background: G.ctl;
+    border-width: 1px;
+    border-color: root.editing ? G.accent : G.edge;
+    opacity: root.enabled ? 1 : 0.4;
+    property <bool> editing;
+    property <float> shown: Math.round(root.value * root.scale * 100) / 100;
+    function commit() {
+        if (input.text.is-float()) {
+            let v = Math.max(root.minimum, Math.min(root.maximum, Math.round(input.text.to-float() / root.scale / root.step) * root.step));
+            if (v != root.value) {
+                root.value = v;
+                root.changed();
+            }
+        }
+        root.editing = false;
+        away.focus();
+    }
+    if !root.editing: Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: root.shown + root.suffix;
+        color: G.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        x: 6px;
+        width: parent.width - 12px;
+        height: parent.height;
+        visible: root.editing;
+        enabled: root.editing;
+        color: G.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        single-line: true;
+        accepted => { root.commit(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.editing = false;
+                away.focus();
+                return accept;
+            }
+            reject
+        }
+    }
+    property <bool> input-focused: input.has-focus;
+    changed input-focused => {
+        if (!root.input-focused && root.editing) {
+            root.commit();
+        }
+    }
+    TouchArea {
+        enabled: root.enabled && !root.editing;
+        mouse-cursor: text;
+        clicked => {
+            input.text = root.shown;
+            root.editing = true;
+            input.focus();
+            input.select-all();
+        }
+    }
+    // Takes the focus after editing; passes every key on to the window.
+    away := FocusScope {
+        width: 0;
+        height: 0;
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+    }
+}
+
+// Click a chip to jump to a common value.
+export component QuickChips inherits HorizontalLayout {
+    in property <[float]> values;
+    in property <[string]> labels;
+    in-out property <float> value;
+    in property <bool> enabled: true;
+    callback changed;
+    spacing: 4px;
+    for v[i] in root.values: Rectangle {
+        horizontal-stretch: 1;
+        height: 22px;
+        border-radius: 5px;
+        border-width: 1px;
+        property <bool> on: Math.abs(root.value - v) < 0.0001;
+        border-color: self.on ? G.accent : G.edge;
+        background: self.on ? G.accent : chip-touch.has-hover ? G.ctl-hover : G.ctl;
+        opacity: root.enabled ? 1 : 0.4;
+        Text {
+            text: root.labels[i];
+            color: parent.on ? #ffffff : G.dim;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        chip-touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                if (root.value != v) {
+                    root.value = v;
+                    root.changed();
+                }
+            }
+        }
+    }
+}
+
+// Drop-down list. Left / Right (or the D-pad) step through it too.
+export component GDropdown inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> value;
+    in property <string> empty-text: "-";
+    in property <bool> enabled: true;
+    callback changed;
+    height: 30px;
+    border-radius: G.radius;
+    border-width: 1px;
+    border-color: drop-touch.has-hover && root.enabled ? G.accent.with-alpha(0.6) : G.edge;
+    background: G.ctl;
+    opacity: root.enabled ? 1 : 0.4;
+    function pick(i: int) {
+        if (root.enabled && i != root.value && i >= 0 && i < root.options.length) {
+            root.value = i;
+            root.changed();
+        }
+    }
+    Text {
+        x: 10px;
+        width: parent.width - 34px;
+        text: root.options.length > 0 && root.value >= 0 && root.value < root.options.length ? root.options[root.value] : root.empty-text;
+        color: G.text;
+        font-size: 12.5px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Path {
+        x: parent.width - 24px;
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        commands: "M5 9 L12 16 L19 9";
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: G.dim;
+        stroke-width: 2.5px;
+        fill: transparent;
+    }
+    drop-touch := TouchArea {
+        enabled: root.enabled && root.options.length > 1;
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: root.width;
+        height: Math.min(root.options.length * 28px + 8px, 300px);
+        Rectangle {
+            background: G.raised;
+            border-radius: G.radius;
+            border-width: 1px;
+            border-color: G.edge;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000080;
+            clip: true;
+            Flickable {
+                y: 4px;
+                height: parent.height - 8px;
+                content-height: root.options.length * 28px;
+                for o[i] in root.options: Rectangle {
+                    y: i * 28px;
+                    height: 28px;
+                    background: i == root.value ? G.sel : item-touch.has-hover ? G.ctl-hover : transparent;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: o;
+                        color: i == root.value ? G.accent : G.text;
+                        font-size: 12.5px;
+                        font-weight: i == root.value ? 700 : 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    item-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.pick(i);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (root.options.length == 0) { return reject; }
+            if (e.text == Key.LeftArrow) { root.pick(Math.mod(root.value - 1 + root.options.length, root.options.length)); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.Return || e.text == " ") { root.pick(Math.mod(root.value + 1, root.options.length)); return accept; }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: G.radius + 3px;
+    }
+}
+
+export component GButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    // Report the position when focused, so the settings list scrolls to it.
+    in property <bool> scroll-on-focus: true;
+    // False while hidden, so the focus can't land on it.
+    in property <bool> nav-enabled: true;
+    callback clicked;
+    height: 30px;
+    horizontal-stretch: 0;
+    min-width: content.preferred-width;
+    preferred-width: content.preferred-width;
+    border-radius: G.radius;
+    border-width: 1px;
+    border-color: root.primary ? G.accent : btn-touch.has-hover && root.enabled ? G.accent.with-alpha(0.6) : G.edge;
+    background: root.primary ? (btn-touch.has-hover ? G.accent.brighter(0.15) : G.accent) : btn-touch.has-hover && root.enabled ? G.ctl-hover : G.ctl;
+    opacity: root.enabled ? 1 : 0.4;
+    content := HorizontalLayout {
+        padding-left: root.text == "" ? 7px : 12px;
+        padding-right: root.text == "" ? 7px : 12px;
+        spacing: 6px;
+        alignment: center;
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: root.icon;
+                tint: root.primary ? #ffffff : G.text;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.primary ? #ffffff : G.text;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    btn-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: root.enabled && root.nav-enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        focus-gained => {
+            if (root.scroll-on-focus) {
+                Focus.report(root.absolute-position.y, root.height);
+            }
+        }
+    }
+    if fs.has-focus: Ring {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: G.radius + 3px;
+    }
+}
+
+// A whole row as a button: a title and a detail line.
+export component ListButton inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> active;
+    callback clicked;
+    height: 46px;
+    background: list-touch.has-hover ? G.ctl-hover : transparent;
+    Rectangle {
+        x: 0;
+        width: 3px;
+        background: root.active ? G.accent : transparent;
+    }
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.title;
+            color: root.active ? G.accent : G.text;
+            font-size: G.font-label;
+            font-weight: 600;
+            overflow: elide;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: G.dim;
+            font-size: G.font-hint;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: G.line;
+    }
+    list-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: 2px;
+        y: 2px;
+        width: root.width - 4px;
+        height: root.height - 4px;
+        border-radius: 4px;
+    }
+}
+
+// Turn one screen: ⟲ picture + angle ⟳. Left / Right turn it too.
+export component RotateControl inherits Rectangle {
+    in property <string> caption;
+    // Degrees: 0, 90, 180 or 270.
+    in-out property <int> degrees;
+    in property <[ChoiceItem]> pictures;
+    in property <bool> enabled: true;
+    callback changed;
+    height: 48px;
+    opacity: root.enabled ? 1 : 0.4;
+    function turn(by: int) {
+        if (root.enabled) {
+            root.degrees = Math.mod(root.degrees + by + 360, 360);
+            root.changed();
+        }
+    }
+    Text {
+        y: 0;
+        height: 14px;
+        text: root.caption;
+        color: G.dim;
+        font-size: 11px;
+    }
+    HorizontalLayout {
+        y: 18px;
+        height: 30px;
+        spacing: 4px;
+        GButton {
+            icon: "M3 4 L3 9.5 L8.5 9.5 M3.6 9.5 A8.5 8.5 0 1 1 5.5 17.5";
+            enabled: root.enabled;
+            nav-enabled: false;
+            clicked => { root.turn(-90); }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 2px;
+                Art {
+                    width: 28px;
+                    item: root.pictures[Math.mod(Math.mod(Math.round(root.degrees / 90), 4) + 4, 4)];
+                    selected: true;
+                    enabled: root.enabled;
+                }
+                Text {
+                    text: root.degrees + "°";
+                    color: G.text;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        GButton {
+            icon: "M21 4 L21 9.5 L15.5 9.5 M20.4 9.5 A8.5 8.5 0 1 0 18.5 17.5";
+            enabled: root.enabled;
+            nav-enabled: false;
+            clicked => { root.turn(90); }
+        }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.turn(-90); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.Return || e.text == " ") { root.turn(90); return accept; }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: -3px;
+        y: 15px;
+        width: root.width + 6px;
+        height: 36px;
+        border-radius: G.radius + 3px;
+    }
+}
+
+// − value + for small whole numbers. Left / Right step it too.
+export component GStepper inherits HorizontalLayout {
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <string> suffix;
+    in property <bool> enabled: true;
+    callback changed;
+    spacing: 0;
+    function nudge(steps: int) {
+        if (!root.enabled) { return; }
+        let v = Math.max(root.minimum, Math.min(root.maximum, Math.round(root.value / root.step + steps) * root.step));
+        if (v != root.value) {
+            root.value = v;
+            root.changed();
+        }
+    }
+    box := Rectangle {
+        width: 132px;
+        height: 30px;
+        border-radius: G.radius;
+        border-width: 1px;
+        border-color: G.edge;
+        background: G.ctl;
+        opacity: root.enabled ? 1 : 0.4;
+        Rectangle {
+            x: 0;
+            width: 30px;
+            background: minus-touch.has-hover ? G.ctl-hover : transparent;
+            border-radius: G.radius;
+            Text {
+                text: "−";
+                color: G.text;
+                font-size: 16px;
+                font-weight: 700;
+            }
+            minus-touch := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.nudge(-1); }
+            }
+        }
+        GNumber {
+            x: 30px;
+            width: parent.width - 60px;
+            height: parent.height;
+            border-width: 0;
+            border-radius: 0;
+            background: transparent;
+            value <=> root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            step: root.step;
+            suffix: root.suffix;
+            enabled: root.enabled;
+            changed => { root.changed(); }
+        }
+        Rectangle {
+            x: parent.width - 30px;
+            width: 30px;
+            background: plus-touch.has-hover ? G.ctl-hover : transparent;
+            border-radius: G.radius;
+            Text {
+                text: "+";
+                color: G.text;
+                font-size: 16px;
+                font-weight: 700;
+            }
+            plus-touch := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.nudge(1); }
+            }
+        }
+        fs := FocusScope {
+            width: 0;
+            height: 0;
+            enabled: root.enabled;
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.text == Key.LeftArrow) { root.nudge(-1); return accept; }
+                if (e.text == Key.RightArrow) { root.nudge(1); return accept; }
+                if (e.text == Key.Return || e.text == " ") { return accept; }
+                reject
+            }
+            focus-gained => { Focus.report(box.absolute-position.y, box.height); }
+        }
+        if fs.has-focus: Ring {
+            x: -3px;
+            y: -3px;
+            width: parent.width + 6px;
+            height: parent.height + 6px;
+            border-radius: G.radius + 3px;
+        }
+    }
+}
+
+// Round colour buttons. Left / Right pick the next one.
+export component Swatches inherits Rectangle {
+    in property <[color]> colors;
+    in-out property <int> value;
+    callback changed;
+    height: 36px;
+    function pick(i: int) {
+        if (i != root.value && i >= 0 && i < root.colors.length) {
+            root.value = i;
+            root.changed();
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        for c[i] in root.colors: Rectangle {
+            width: 30px;
+            height: 30px;
+            y: 3px;
+            border-radius: 15px;
+            background: c;
+            border-width: i == root.value ? 3px : 1px;
+            border-color: i == root.value ? #ffffff : G.edge;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.pick(i); }
+            }
+        }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.pick(root.value - 1); return accept; }
+            if (e.text == Key.RightArrow) { root.pick(root.value + 1); return accept; }
+            if (e.text == Key.Return || e.text == " ") { root.pick(Math.mod(root.value + 1, root.colors.length)); return accept; }
+            reject
+        }
+        focus-gained => { Focus.report(root.absolute-position.y, root.height); }
+    }
+    if fs.has-focus: Ring {
+        x: -4px;
+        y: 0;
+        width: root.colors.length * 38px;
+        height: root.height;
+        border-radius: 18px;
+    }
+}
+
+// --- Settings: a label line, the control, and a hint ----------------------
+
+// A setting whose control sits at the end of the label line (a switch).
+export component SwitchSetting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> key;
+    in property <string> hint;
+    in property <bool> enabled: true;
+    in property <bool> arrows-toggle;
+    in-out property <bool> checked;
+    callback toggled;
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-top: 7px;
+    padding-bottom: 8px;
+    spacing: 3px;
+    HorizontalLayout {
+        spacing: 10px;
+        Label {
+            text: root.label;
+            key: root.key;
+            enabled: root.enabled;
+        }
+        VerticalLayout {
+            alignment: center;
+            GSwitch {
+                checked <=> root.checked;
+                enabled: root.enabled;
+                arrows-toggle: root.arrows-toggle;
+                toggled => { root.toggled(); }
+            }
+        }
+    }
+    if root.hint != "": Hint {
+        text: root.hint;
+    }
+}
+
+// A setting with its control under the label (children), full width.
+export component Setting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> key;
+    in property <string> hint;
+    in property <bool> enabled: true;
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-top: 7px;
+    padding-bottom: 8px;
+    spacing: 6px;
+    Label {
+        height: 22px;
+        text: root.label;
+        key: root.key;
+        enabled: root.enabled;
+    }
+    @children
+    if root.hint != "": Hint {
+        text: root.hint;
+    }
+}
+
+// A number: label line with the typed value, then the slider and any
+// extras (children) under it.
+export component SliderSetting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> key;
+    in property <string> hint;
+    in property <bool> enabled: true;
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <float> scale: 1;
+    in property <string> suffix;
+    in property <bool> centre-mark;
+    // A speaker button before the slider (volume).
+    in property <bool> show-mute;
+    in-out property <bool> muted;
+    callback changed;
+    callback mute-toggled;
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-top: 7px;
+    padding-bottom: 8px;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 10px;
+        Label {
+            text: root.label;
+            key: root.key;
+            enabled: root.enabled;
+        }
+        GNumber {
+            value <=> root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            step: root.step;
+            scale: root.scale;
+            suffix: root.suffix;
+            enabled: root.enabled;
+            changed => { root.changed(); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        if root.show-mute: GButton {
+            width: 34px;
+            icon: root.muted
+                ? "M3 9 L7 9 L12 5 L12 19 L7 15 L3 15 Z M16 9 L22 15 M22 9 L16 15"
+                : "M3 9 L7 9 L12 5 L12 19 L7 15 L3 15 Z M15.5 9 A4 4 0 0 1 15.5 15 M18.5 6 A8 8 0 0 1 18.5 18";
+            primary: root.muted;
+            clicked => {
+                root.muted = !root.muted;
+                root.mute-toggled();
+            }
+        }
+        GSlider {
+            value <=> root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            step: root.step;
+            enabled: root.enabled;
+            centre-mark: root.centre-mark;
+            opacity: root.enabled && !(root.show-mute && root.muted) ? 1 : 0.45;
+            changed => { root.changed(); }
+        }
+    }
+    @children
+    if root.hint != "": Hint {
+        text: root.hint;
+    }
+}
+
+// Rail button: an icon over a short name.
+export component RailButton inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <bool> active;
+    in property <bool> vertical: true;
+    callback clicked;
+    background: root.active ? G.panel : rail-touch.has-hover ? #1d2026 : transparent;
+    Rectangle {
+        x: root.vertical ? parent.width - 3px : 8px;
+        y: root.vertical ? 6px : parent.height - 3px;
+        width: root.vertical ? 3px : parent.width - 16px;
+        height: root.vertical ? parent.height - 12px : 3px;
+        border-radius: 2px;
+        background: root.active ? G.accent : transparent;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                glyph: root.glyph;
+                tint: root.active ? #ffffff : rail-touch.has-hover ? G.text : G.dim;
+                width: 20px;
+                height: 20px;
+            }
+        }
+        if root.height >= 44px: Text {
+            text: root.label;
+            color: root.active ? #ffffff : G.dim;
+            font-size: 10px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    rail-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    if fs.has-focus: Ring {
+        x: 3px;
+        y: 3px;
+        width: root.width - 6px;
+        height: root.height - 6px;
+        border-radius: 6px;
+    }
+}

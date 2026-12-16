@@ -1,6 +1,6 @@
 # cc3dsfs Revamped (Rust edition) 
 
-A viewer for [Loopy's](https://3dscapture.com/) 3DS and DS capture boards, with a UI styled after the 3DS HOME Menu. It runs on Windows, on Linux desktops (X11 and Wayland), and as a kiosk on a Raspberry Pi connected straight to a TV or an upscaler such as the Morph 4K.
+A viewer for [Loopy's](https://3dscapture.com/) 3DS and DS capture boards, with a settings panel that sits beside the live game, in your choice of console colour. It runs on Windows, on Linux desktops (X11 and Wayland), and as a kiosk on a Raspberry Pi connected straight to a TV or an upscaler such as the Morph 4K.
 
 This is a Rust rewrite of [cc3dsfs](https://github.com/Lorenzooone/cc3dsfs) by Lorenzooone. The capture code is a port of the original's Loopy device code. The interface is built with [Slint](https://slint.dev).
 
@@ -8,7 +8,7 @@ This is a Rust rewrite of [cc3dsfs](https://github.com/Lorenzooone/cc3dsfs) by L
 |---|---|
 | ![Both 3DS screens captured at 3x integer scale](docs/capture.png) | ![Both DS screens captured from an older Loopy DS board](docs/ds-capture.png) |
 
-| HOME Menu (Esc or right click) |
+| Settings (Esc or right click) |
 |---|
 | ![The 3DS-styled HOME Menu shown while capturing](docs/home-menu.png) |
 
@@ -29,40 +29,44 @@ This is a Rust rewrite of [cc3dsfs](https://github.com/Lorenzooone/cc3dsfs) by L
 ## Features
 
 - Connects automatically and reconnects after you unplug the board.
-- Live preview: while capturing, the Layout, Video and 3D pages open as a side panel next to the game, so you see each change as you make it.
+- Live preview: while capturing, the settings open as a panel next to the game (along the bottom in narrow windows), so you see each change as you make it.
 - Layouts:
   - Top above bottom, bottom above top, side by side (either order), top only or bottom only.
   - Adjustable bottom screen size, screen offset and gap between screens.
 - Split mode: the bottom screen opens in its own window, which you can put on a second monitor.
-- Menu in its own window (Layout page): the HOME Menu and settings open in a separate window, so the game keeps the whole main window and doesn't move. Esc, a right click, the HOME pill or Start / HOME on a controller open and close it; closing the window or Resume closes the menu. Settings changed there show on the game straight away. Not in the Pi kiosk.
+- Menu in its own window (Window page): the settings open in a separate window, so the game keeps the whole main window and doesn't move. Esc, a right click, the HOME pill or Start / HOME on a controller open and close it; closing the window or Resume closes the menu. Settings changed there show on the game straight away. Not in the Pi kiosk.
 - Fullscreen, integer scaling and optional smoothing.
 - The built-in crops from the original (DS, GBA, Virtual Console), plus optional game-specific crops.
 - Screen rotation for each screen, and tate mode, which turns the whole console (both screens and the layout) for a monitor on its side or DS games held sideways.
 - Audio with volume, mute and output device selection, tuned for low latency.
 - 3D capture, shown as the left eye only, side by side, or for 3D glasses (red/cyan, red/cyan grey, red/cyan full colour, green/magenta or amber/blue), with swap eyes and a depth slider. Side by side can be full or half width, and can put the bottom screen under the 3D top screen in each eye, for VR headsets (through a desktop-mirroring app's SBS mode) and 3D TVs. Row interleaved mode is for passive (polarised-glasses) 3D TVs and monitors: it is built at the exact on-screen size so each row reaches the right eye.
-- Screenshots (F12 or the Screenshot button in the HOME Menu), saved as PNGs in `Pictures\cc3dsfs` (`~/Pictures/cc3dsfs` on Linux) and copied to the clipboard on Windows and Linux desktops.
+- Screenshots (F12 or the camera button at the bottom of the settings), saved as PNGs in `Pictures\cc3dsfs` (`~/Pictures/cc3dsfs` on Linux) and copied to the clipboard on Windows and Linux desktops.
 - GBA colour correction for GBA and Virtual Console games.
 - Audio delay (0–300 ms) to line sound up with a TV or upscaler that adds video lag.
 - Stats overlay: capture and shown frame rates, bad transfers, 2D/3D, USB 2/3. With HDR output, the HDR window shows the stats and messages too.
 - Remembers the size and position of the main and bottom windows.
 - Shortcuts while capturing: 1–9 and 0 load profiles 1–10, Tab / Shift+Tab change the layout, T tate mode, D the 3D display, F the screen filter, G colour correction, S the stats overlay, M mute, F12 screenshot.
-- Keyboard and controller navigation: arrows (or the D-pad / left stick) move around the HOME Menu and pages, Left / Right change a setting, Enter (A) selects, Esc (B) goes back. On a controller, Start or HOME opens and closes the menu, Select takes a screenshot and LB / RB change the layout. Works with Xbox-style and most other controllers, on Windows, Linux and the Pi kiosk.
+- Keyboard and controller navigation: arrows (or the D-pad / left stick) move through the settings, Left / Right change a setting, Enter (A) selects, Esc (B) closes the settings. Up from a page's first setting reaches the page buttons on the rail. On a controller, Start or HOME opens and closes the menu, Select takes a screenshot and LB / RB change the layout. Works with Xbox-style and most other controllers, on Windows, Linux and the Pi kiosk.
 - 10 profile slots; settings are saved automatically.
 - Seven console-colour themes.
 
-## Layout and Video
+## Settings
 
-While capturing, the Layout and Video pages open as a panel next to the game. The game stays live, so each change shows on screen as you make it.
+Esc, a right click or the HOME pill opens the settings. While capturing they open as a panel next to the game, and the game stays live, so each change shows on screen as you make it. Narrow windows put the panel along the bottom instead. The rail on the edge picks the page:
 
-**Layout** sets how the screens are arranged, the bottom screen's size and position, the gap between the screens, split windows and fullscreen.
+- **Screens**: how the screens are arranged (picture buttons), the bottom screen's size and position, the gap between the screens, tate mode, the rotation of each screen, the crop and game-specific crops.
+- **Picture**: integer scaling, smoothing, the screen filter and its strength, GBA screen colours, and HDR output and brightness.
+- **3D**: 3D capture, the 3D display, the glasses colours, swap eyes, depth, and the side-by-side options for VR and 3D TVs.
+- **Window**: fullscreen, split into two windows, menu in its own window, the stats overlay, VSync and black frame insertion.
+- **Audio**: volume and mute, the output device and the audio delay.
+- **Profiles**: one-click looks (presets), the 10 profile slots and resetting all settings.
+- **App**: the board connection, the accent colour, the Pi's power options, status, controls and about.
+
+Sliders also take a typed value: click the number next to one. Settings that don't apply right now (for example the glasses colours outside the glasses display) stay listed, greyed out, with what they need.
 
 ![Layout page beside the live capture](docs/layout-live.png)
 
-**Video** sets the crop, game-specific crops, integer scaling, smoothing and rotation for each screen.
-
 ![Video page beside the live capture](docs/video-live.png)
-
-The 3D page opens the same way. Narrow windows put the panel along the bottom instead.
 
 ## Top, bottom and both screens with the LCD grid
 
@@ -84,7 +88,7 @@ These were captured from a New 3DS XL, fullscreen on a 4K monitor, with the **LC
 
 ### Presets
 
-**HOME Menu → Presets** sets up the screens in one click. Like Layout and Video, the page opens next to the live game.
+**Profiles → Looks** sets up the screens in one click, with the game live next to the settings.
 
 | Preset | Screens | On a 4K display |
 |---|---|---|
@@ -107,7 +111,7 @@ Presets change only screen settings: layout, gap, scaling, filter, crop and rota
 
 ### Screen filters
 
-**Video → Screen filter** draws a filter over each screen:
+**Picture → Screen filter** draws a filter over each screen:
 
 - **LCD grid**: a soft dark grid between pixels, the same in red, green and blue. The profile was measured from Game Sack's 4K footage of the 3DS. The default 30% strength matches it.
 - **Fine grid**: thin, sharp lines between pixels, like the Morph 4K's PSP and Vita masks. Each line is a fifth of a 3DS pixel wide, rounded to whole screen pixels so every line is the same width.
@@ -125,21 +129,21 @@ It needs each 3DS pixel to be at least 2 screen pixels. Between 2 and 3, where a
 
 A screen filter darkens the picture. The Morph 4K and RetroTINK 4K make up for that with HDR injection: they send the game to the TV as HDR, so it can be brighter than normal (SDR) white. cc3dsfs can do the same on Windows, and on Linux desktops running Wayland.
 
-Turn on **Video → HDR output**.
+Turn on **Picture → HDR output**.
 
 - While you're capturing with the menu closed, cc3dsfs shows the game in an HDR window. It follows the main window: fullscreen on the same monitor when cc3dsfs is fullscreen, and over the game area of the window in window mode.
-- The live preview next to the Layout, Video, 3D and Presets pages is in HDR too, so you can tune the filter and brightness while you watch.
+- The live game next to the settings is in HDR too, so you can tune the filter and brightness while you watch.
 - **HDR brightness** sets the white level in nits (default 300). cc3dsfs then raises it further, by however much the screen filter darkens the picture.
 - Highlights roll off softly below the monitor's peak brightness instead of clipping.
-- **Esc** or a right click in the HDR window opens the HOME Menu. Closing the menu brings the HDR window back.
+- **Esc** or a right click in the HDR window opens the settings. Closing them brings the HDR window back.
 - **F11** or a double click in the HDR window switches between fullscreen and window mode.
 
-It needs Windows' **Use HDR** setting on for that monitor. The Video page shows whether it is, and the monitor's peak brightness.
+It needs Windows' **Use HDR** setting on for that monitor. The Picture page shows whether it is, and the monitor's peak brightness.
 
 On Linux:
 
 - It needs a Wayland session whose compositor supports colour management (KDE Plasma 6, or GNOME 48 or newer), Vulkan, and Mesa 25.1 or newer (or another Vulkan driver with HDR colour spaces on Wayland). X11 has no HDR.
-- Turn on HDR for the monitor in the desktop's display settings (KDE: **System Settings → Display & Monitor → High Dynamic Range**). The Video page shows whether it is on, and the peak brightness the desktop reports.
+- Turn on HDR for the monitor in the desktop's display settings (KDE: **System Settings → Display & Monitor → High Dynamic Range**). The Picture page shows whether it is on, and the peak brightness the desktop reports.
 - The HDR picture is part of the main window, so keys and clicks go to cc3dsfs as usual.
 - **HDR brightness** is relative to the desktop's own SDR white: the desktop shows 203 nits (the HDR reference white) at its SDR brightness setting, and the rest in proportion. Set the SDR brightness in the display settings to what you want normal white to be; 300 nits is then about 1.5 times as bright.
 
@@ -156,19 +160,19 @@ Not available on the Raspberry Pi kiosk. Its display output is SDR only, so for 
 
 ### Black frame insertion
 
-**Video → Black frame insertion** shows each game frame for one display refresh and black for the next ones. Motion looks sharper, but the picture flickers and gets darker, so it needs a 120 Hz or faster display.
+**Window → Black frame insertion** shows each game frame for one display refresh and black for the next ones. Motion looks sharper, but the picture flickers and gets darker, so it needs a 120 Hz or faster display.
 
 - **Auto** picks the number of black frames from the display's refresh rate: 1 at 120–165 Hz, 2 at 180 Hz, 3 at 240 Hz. At 60 Hz it does nothing.
 - **1–3 black frames** force a number. If the display is too slow for it, frames get dropped.
-- The refresh rate is measured while the game is shown with the menu closed, and the Video page then shows it. If the output isn't synced to the display, BFI pauses rather than flicker unevenly.
-- It turns off while the HOME Menu is open.
+- The refresh rate is measured while the game is shown with the menu closed, and the Window page then shows it. If the output isn't synced to the display, BFI pauses rather than flicker unevenly.
+- It turns off while the settings are open.
 - With **HDR output**, the HDR window raises the brightness to make up for the black frames.
 
 It needs the GPU renderer, so it isn't available when the Pi kiosk uses `linuxkms-software`.
 
 ### VSync (Windows and Linux)
 
-**Video → VSync** (on by default) waits for the display's refresh before showing each frame. Turning it off shows frames as soon as they arrive, for less lag, but the picture can tear. In the HDR window it uses tearing presentation where the GPU and Windows support it. Black frame insertion keeps VSync on, since it needs every refresh. The Pi kiosk always syncs to the display.
+**Window → VSync** (on by default) waits for the display's refresh before showing each frame. Turning it off shows frames as soon as they arrive, for less lag, but the picture can tear. In the HDR window it uses tearing presentation where the GPU and Windows support it. Black frame insertion keeps VSync on, since it needs every refresh. The Pi kiosk always syncs to the display.
 
 On Linux the window still draws at most once per refresh; turning VSync off only stops it waiting for the refresh, and on Wayland the compositor decides whether the picture may tear (in KDE Plasma: **Display & Monitor → Allow tearing in fullscreen**).
 
@@ -176,7 +180,7 @@ On Linux the window still draws at most once per refresh; turning VSync off only
 
 To show two capture boards at the same time, open cc3dsfs twice. Each window connects to a board that isn't already in use, and its title shows which board it has. **Connection** lists every board found, so you can switch a window to another one.
 
-To tie a window to one board, start it with `--device` and the board's serial (shown on the Connection page), for example in a shortcut:
+To tie a window to one board, start it with `--device` and the board's serial (shown on the App page), for example in a shortcut:
 
 ```
 cc3dsfs.exe --device 665F81B0
@@ -190,7 +194,7 @@ Both windows share the same settings file, so the window closed last keeps its s
 
 | Input | Action |
 |---|---|
-| Esc / right click / HOME button | Open or close the HOME Menu |
+| Esc / right click / HOME button | Open or close the settings |
 | F11 / Alt+Enter / double click | Toggle fullscreen |
 | M | Mute |
 
@@ -312,7 +316,7 @@ The kiosk outputs 1920×1080 at 60 Hz by default. To change it, edit `/etc/cc3ds
 - `MODE`: the HDMI mode, e.g. `1280x720@60`. `sudo cc3dsfs-kiosk --list-modes` shows what the display offers.
 - `OUTPUT`: which HDMI port to use. On a Pi 400, `HDMI-A-1` is the port next to the power socket.
 - `BACKEND`: set to `linuxkms-software` if the GPU renderer doesn't work.
-- `ROTATION`: rotates the whole picture (0, 90, 180 or 270). Use this for a display mounted on its side: the menu turns too. Tate mode (Layout page) turns only the game.
+- `ROTATION`: rotates the whole picture (0, 90, 180 or 270). Use this for a display mounted on its side: the menu turns too. Tate mode (Screens page) turns only the game.
 
 If the upscaler or TV is switched on after the Pi, the kiosk retries until a display appears. If the Pi still doesn't detect it, reinstall with `sudo ./pi/install.sh --force-hdmi`. This keeps HDMI on at the configured mode even when no display is detected.
 
@@ -320,9 +324,9 @@ For sound over HDMI, pick the HDMI output (`vc4hdmi`) in **Audio → Output devi
 
 ### Using it
 
-- **Esc** (or a right click) opens the HOME Menu.
-- **HOME Menu → Power** shuts down or restarts the Pi. Shut down before unplugging it.
-- **Power → Exit to console** gives you the login prompt back until the next reboot.
+- **Esc** (or a right click) opens the settings.
+- **App → Power** (or the Power button at the bottom of the settings) shuts down or restarts the Pi. Shut down before unplugging it.
+- **App → Power → Exit to console** gives you the login prompt back until the next reboot.
 - Over SSH:
   - logs: `journalctl -u cc3dsfs -f`
   - stop the kiosk: `sudo systemctl stop cc3dsfs`
@@ -349,7 +353,7 @@ New 3DS XL and older 3DS/DS boards work out of the box. They use the same direct
 - `src/desktop.rs`: Linux desktop helpers (X11 or Wayland, monitors, VSync).
 - `src/bfi.rs`: black frame insertion timing, shared by the Slint and HDR windows.
 - `assets/`: the app icon.
-- `ui/`: the Slint UI. `theme.slint` holds the 3DS-style components; `filter.slint` draws the screen filters; `app.slint` holds the windows and pages.
+- `ui/`: the Slint UI. `graphite.slint` holds the settings panel's controls; `theme.slint` the theme colour, icons and navigation; `filter.slint` draws the screen filters; `app.slint` holds the windows and the settings pages.
 - `pi/`: Raspberry Pi kiosk installer, launcher, systemd service and udev rules.
 - `linux/`: Linux desktop installer, AppImage build script, menu entry and udev rules (all named `cc3dsfs-revamped`).
 
