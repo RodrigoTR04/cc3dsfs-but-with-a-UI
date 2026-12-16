@@ -6,11 +6,11 @@ mod capture;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod gamepad;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod hdr;
 // The HDR window lays screens out outside Slint; everywhere, tate mode's
 // arrangement comes from here.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 mod layout;
 mod presets;
 mod screenshot;
@@ -38,13 +38,14 @@ struct App {
     kiosk: bool,
     /// Whether the HOME Menu (or a page) is showing over the capture.
     menu_shown: Cell<bool>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     hdr: RefCell<Option<hdr::HdrOutput>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     hdr_visible: Cell<bool>,
     /// Where the HDR window sits over the main window: the live preview, or
-    /// the game in window mode (None when fullscreen or hidden).
-    #[cfg(windows)]
+    /// the game in window mode (None when fullscreen or hidden). On Wayland
+    /// it is always over the window, fullscreen too.
+    #[cfg(any(windows, target_os = "linux"))]
     hdr_preview: Cell<Option<(hdr::Mode, [i32; 4])>>,
     capture: CaptureManager,
     audio: RefCell<AudioOutput>,
@@ -270,11 +271,22 @@ impl App {
             };
             self.ui.set_hdr_status(status.into());
         }
+        #[cfg(target_os = "linux")]
+        {
+            let info = hdr::parent_of(self.ui.window()).and_then(|p| hdr::display_info(&p));
+            let status = match info {
+                Some(d) if d.hdr_enabled && d.max_nits > 0.0 => format!("HDR display, {:.0} nits peak. Also shown in this preview", d.max_nits),
+                Some(d) if d.hdr_enabled => "HDR display. Also shown in this preview".to_string(),
+                Some(_) => "Turn on HDR for this display in your desktop's display settings first".to_string(),
+                None => "Needs a Wayland desktop with colour management (KDE Plasma 6, GNOME 48 or newer)".to_string(),
+            };
+            self.ui.set_hdr_status(status.into());
+        }
     }
 
     /// Show, hide, create or drop the HDR window to match the settings and menu.
     fn update_hdr(&self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let s = self.settings.borrow();
             if !s.hdr_output || self.kiosk {
@@ -283,14 +295,24 @@ impl App {
                 self.hdr_preview.set(None);
                 return;
             }
-            self.hdr
-                .borrow_mut()
-                .get_or_insert_with(|| {
-                    hdr::HdrOutput::new(|event| {
-                        let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle_hdr_event(event)));
-                    })
-                })
-                .settings(&s);
+            let events = |event| {
+                let _ = slint::invoke_from_event_loop(move || with_app(|app| app.handle_hdr_event(event)));
+            };
+            let mut output = self.hdr.borrow_mut();
+            if output.is_none() {
+                #[cfg(windows)]
+                {
+                    *output = Some(hdr::HdrOutput::new(events));
+                }
+                // A subsurface of the main window, so Wayland only.
+                #[cfg(target_os = "linux")]
+                {
+                    *output = hdr::parent_of(self.ui.window()).map(|parent| hdr::HdrOutput::new(parent, events));
+                }
+            }
+            if let Some(output) = output.as_ref() {
+                output.settings(&s);
+            }
         }
         self.place_hdr();
     }
@@ -367,6 +389,44 @@ impl App {
             self.hdr_visible.set(fullscreen || preview.is_some());
             self.hdr_preview.set(preview.map(|(_, mode, rect)| (mode, rect)));
         }
+        // On Wayland the HDR surface is part of the main window: over all of
+        // it while the game shows (fullscreen or not), or over the preview.
+        #[cfg(target_os = "linux")]
+        {
+            let hdr = self.hdr.borrow();
+            let Some(output) = hdr.as_ref() else { return };
+            let window = self.ui.window();
+            let connected = self.connected.borrow().is_some();
+            let game = connected && !self.menu_shown.get();
+            let placement = if !connected || window.is_minimized() || !window.is_visible() {
+                None
+            } else if game {
+                let size = window.size();
+                let mode = if window.is_fullscreen() { hdr::Mode::Fullscreen } else { hdr::Mode::Windowed };
+                Some((mode, [0, 0, size.width as i32, size.height as i32]))
+            } else if self.ui.get_hdr_preview() {
+                let scale = window.scale_factor();
+                let w = (self.ui.get_preview_width() * scale).round() as i32;
+                let h = (self.ui.get_preview_height() * scale).round() as i32;
+                Some((hdr::Mode::Preview, [0, 0, w, h]))
+            } else {
+                None
+            }
+            .filter(|(_, r)| r[2] > 0 && r[3] > 0);
+            let previous = self.hdr_preview.get();
+            if let Some((mode, rect)) = placement {
+                if !self.hdr_visible.get() || previous != Some((mode, rect)) {
+                    output.place(rect, window.scale_factor() as f64, mode);
+                    // A subsurface moves with the main window's next commit.
+                    window.request_redraw();
+                }
+            } else if self.hdr_visible.get() {
+                output.hide();
+                window.request_redraw();
+            }
+            self.hdr_visible.set(placement.is_some());
+            self.hdr_preview.set(placement);
+        }
     }
 
     /// Switch the main window between fullscreen and window mode.
@@ -384,7 +444,7 @@ impl App {
         self.place_hdr();
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn handle_hdr_event(&self, event: hdr::HdrEvent) {
         match event {
             hdr::HdrEvent::OpenMenu => {
@@ -392,6 +452,7 @@ impl App {
                 let _ = self.ui.show();
                 // Take the focus back from the HDR window, or Windows shows
                 // the taskbar over the fullscreen menu.
+                #[cfg(windows)]
                 if let Some(hwnd) = self.main_hwnd() {
                     hdr::activate(hwnd);
                 }
@@ -405,7 +466,17 @@ impl App {
                 self.ui.invoke_hotkey(text.into());
             }
             hdr::HdrEvent::ToggleFullscreen => self.toggle_fullscreen(),
-            hdr::HdrEvent::Error(e) => self.toast(&e),
+            hdr::HdrEvent::Notice(message) => self.toast(&message),
+            hdr::HdrEvent::Error(e) => {
+                self.toast(&e);
+                // On Wayland the output has stopped: turn the setting off, so
+                // the game shows in the normal window and the switch says so.
+                #[cfg(target_os = "linux")]
+                {
+                    self.ui.set_hdr_output(false);
+                    self.ui.invoke_settings_changed();
+                }
+            }
         }
     }
 
@@ -419,7 +490,7 @@ impl App {
         if bottom {
             s.split_windows
         } else {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if self.hdr_visible.get() {
                 return false;
             }
@@ -443,7 +514,7 @@ impl App {
         let (mut hz, mut supported) = (self.bfi.borrow().refresh_hz(), self.bfi_supported.get());
         // With HDR output on, the game is shown (and measured) by the HDR
         // window, which is hidden while this page is open.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(output) = self.hdr.borrow().as_ref() {
             (hz, supported) = (output.refresh_hz(), true);
         }
@@ -531,7 +602,7 @@ impl App {
     /// The HDR window covers the Slint window's message and stats, so it
     /// draws its own copies.
     fn sync_hdr_overlay(&self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(output) = self.hdr.borrow().as_ref() {
             let stats = if self.settings.borrow().show_stats && self.connected.borrow().is_some() { self.ui.get_stats().to_string() } else { String::new() };
             output.overlay(self.ui.get_toast().to_string(), stats);
@@ -548,9 +619,9 @@ impl App {
         let mut options = view::RenderOptions::from_settings(&s);
         // Row-interleaved 3D is built at the top screen's size in the main
         // window. The HDR window lays screens out itself, so it gets the left eye.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let hdr = self.hdr_visible.get();
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let hdr = false;
         if options.mode_3d == view::Mode3d::Interleaved && !hdr {
             let ui = &self.ui;
@@ -671,7 +742,7 @@ impl App {
         self.ui.set_top_src_h(src_h as f32);
         let top = screens.top.as_ref().map(view::plane_to_image).unwrap_or_default();
         let bottom = screens.bottom.as_ref().map(view::plane_to_image).unwrap_or_default();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if self.hdr_visible.get() {
             if let Some(output) = self.hdr.borrow().as_ref() {
                 output.frame(std::sync::Arc::new(hdr::HdrFrame { top: screens.top, bottom: screens.bottom }));
@@ -929,11 +1000,11 @@ fn main() -> Result<(), slint::PlatformError> {
         bottom: bottom.as_ref().map(|b| b.clone_strong()),
         kiosk,
         menu_shown: Cell::new(true),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         hdr: RefCell::new(None),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         hdr_visible: Cell::new(false),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         hdr_preview: Cell::new(None),
         capture,
         audio: RefCell::new(audio),
@@ -1160,7 +1231,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Keep the HDR window over the live preview or the game as pages open and
     // close and the window moves, resizes or changes mode.
     let hdr_timer = slint::Timer::default();
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "linux")) && !kiosk {
         hdr_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), || {
             with_app(|app| app.place_hdr())
         });
@@ -1173,7 +1244,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         desktop::when_created(
             move || weak.upgrade().is_some_and(|ui| desktop::protocol(ui.window()).is_some()),
-            || with_app(|app| desktop::bring_onscreen(app.ui.window())),
+            || {
+                with_app(|app| {
+                    desktop::bring_onscreen(app.ui.window());
+                    // HDR draws into the window's Wayland surface; X11 has no HDR.
+                    app.ui.set_hdr_supported(hdr::parent_of(app.ui.window()).is_some());
+                    app.update_hdr();
+                })
+            },
         );
     }
     if !kiosk && app.settings.borrow().window.is_some_and(|g| g.maximized) {
