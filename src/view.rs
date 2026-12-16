@@ -30,16 +30,27 @@ const fn centered(outer_w: usize, outer_h: usize, w: usize, h: usize) -> Rect {
     r((outer_w - w) / 2, (outer_h - h) / 2, w, h)
 }
 
-const FULL_3DS_BOTTOM: Rect = r(0, 0, BOT_WIDTH_3DS, HEIGHT_3DS);
-const NATIVE_DS_BOTTOM_ON_3DS: Rect = r((BOT_WIDTH_3DS - WIDTH_DS) / 2, HEIGHT_3DS - HEIGHT_DS, WIDTH_DS, HEIGHT_DS);
+/// A 3DS crop as written in the original's table (`frontend.cpp`). 3DS
+/// boards send each screen rotated 90°, and the original turns it upright
+/// on screen, so its `y` counts up from the bottom of the screen. Frames
+/// here are already upright (`y` from the top), so flip it. Centred crops
+/// come out the same; the native DS ones sit against the hinge, as the 3DS
+/// draws them: the top screen's picture at its bottom, the bottom screen's
+/// at its top.
+const fn r3ds(x: usize, y: usize, w: usize, h: usize) -> Rect {
+    r(x, HEIGHT_3DS - y - h, w, h)
+}
+
+const FULL_3DS_BOTTOM: Rect = r3ds(0, 0, BOT_WIDTH_3DS, HEIGHT_3DS);
+const NATIVE_DS_BOTTOM_ON_3DS: Rect = r3ds((BOT_WIDTH_3DS - WIDTH_DS) / 2, HEIGHT_3DS - HEIGHT_DS, WIDTH_DS, HEIGHT_DS);
 
 pub const CROPS_3DS: &[Crop] = &[
-    Crop { name: "3DS", top: r(0, 0, TOP_WIDTH_3DS, HEIGHT_3DS), bottom: FULL_3DS_BOTTOM, game_specific: false },
+    Crop { name: "3DS", top: r3ds(0, 0, TOP_WIDTH_3DS, HEIGHT_3DS), bottom: FULL_3DS_BOTTOM, game_specific: false },
     Crop { name: "16:10", top: centered(TOP_WIDTH_3DS, HEIGHT_3DS, 384, HEIGHT_3DS), bottom: FULL_3DS_BOTTOM, game_specific: false },
     Crop { name: "Scaled DS", top: centered(TOP_WIDTH_3DS, HEIGHT_3DS, 320, HEIGHT_3DS), bottom: FULL_3DS_BOTTOM, game_specific: false },
     Crop {
         name: "Native DS",
-        top: r((TOP_WIDTH_3DS - WIDTH_DS) / 2, 0, WIDTH_DS, HEIGHT_DS),
+        top: r3ds((TOP_WIDTH_3DS - WIDTH_DS) / 2, 0, WIDTH_DS, HEIGHT_DS),
         bottom: NATIVE_DS_BOTTOM_ON_3DS,
         game_specific: false,
     },
@@ -52,37 +63,37 @@ pub const CROPS_3DS: &[Crop] = &[
     Crop { name: "VC NES", top: centered(TOP_WIDTH_3DS, HEIGHT_3DS, 256, 240), bottom: HIDDEN, game_specific: false },
     Crop {
         name: "Scaled Pokémon DS",
-        top: r((TOP_WIDTH_3DS - 320 + 6) / 2, 3, 320 - 6, HEIGHT_3DS - 6),
+        top: r3ds((TOP_WIDTH_3DS - 320 + 6) / 2, 3, 320 - 6, HEIGHT_3DS - 6),
         bottom: FULL_3DS_BOTTOM,
         game_specific: true,
     },
     Crop {
         name: "Native Pokémon DS",
-        top: r((TOP_WIDTH_3DS - WIDTH_DS + 2) / 2, 1, WIDTH_DS - 2, HEIGHT_DS - 2),
+        top: r3ds((TOP_WIDTH_3DS - WIDTH_DS + 2) / 2, 1, WIDTH_DS - 2, HEIGHT_DS - 2),
         bottom: NATIVE_DS_BOTTOM_ON_3DS,
         game_specific: true,
     },
     Crop {
         name: "Scaled PMD:BRT",
         top: centered(TOP_WIDTH_3DS, HEIGHT_3DS, 320, HEIGHT_3DS),
-        bottom: r(3, 0, BOT_WIDTH_3DS - 3, HEIGHT_3DS),
+        bottom: r3ds(3, 0, BOT_WIDTH_3DS - 3, HEIGHT_3DS),
         game_specific: true,
     },
     Crop {
         name: "Native PMD:BRT",
-        top: r((TOP_WIDTH_3DS - WIDTH_DS) / 2, 0, WIDTH_DS, HEIGHT_DS),
-        bottom: r((BOT_WIDTH_3DS - WIDTH_DS + 2) / 2, HEIGHT_3DS - HEIGHT_DS, WIDTH_DS - 1, HEIGHT_DS),
+        top: r3ds((TOP_WIDTH_3DS - WIDTH_DS) / 2, 0, WIDTH_DS, HEIGHT_DS),
+        bottom: r3ds((BOT_WIDTH_3DS - WIDTH_DS + 2) / 2, HEIGHT_3DS - HEIGHT_DS, WIDTH_DS - 1, HEIGHT_DS),
         game_specific: true,
     },
     Crop {
         name: "Scaled PMD:RRT",
-        top: r((TOP_WIDTH_3DS - 360 + 6) / 2, 0, 360 - 3, 240),
+        top: r3ds((TOP_WIDTH_3DS - 360 + 6) / 2, 0, 360 - 3, 240),
         bottom: HIDDEN,
         game_specific: true,
     },
     Crop {
         name: "Native PMD:RRT",
-        top: r((TOP_WIDTH_3DS - 240 + 2) / 2, (HEIGHT_3DS - 160) / 2, 240 - 1, 160),
+        top: r3ds((TOP_WIDTH_3DS - 240 + 2) / 2, (HEIGHT_3DS - 160) / 2, 240 - 1, 160),
         bottom: HIDDEN,
         game_specific: true,
     },
@@ -681,6 +692,42 @@ mod tests {
                     assert_eq!(px(&out, dx, dy), px(&plane, crop.x + x, crop.y + y), "rot {rot}");
                 }
             }
+        }
+    }
+
+    fn find(name: &str) -> &'static Crop {
+        CROPS_3DS.iter().find(|c| c.name == name).unwrap()
+    }
+
+    /// The 3DS draws a DS game at native resolution against the hinge: the
+    /// top screen's picture at its bottom edge, the bottom screen's at its top.
+    #[test]
+    fn native_ds_crops_sit_against_the_hinge() {
+        let c = find("Native DS");
+        assert_eq!((c.top.x, c.top.y, c.top.w, c.top.h), ((TOP_WIDTH_3DS - WIDTH_DS) / 2, HEIGHT_3DS - HEIGHT_DS, WIDTH_DS, HEIGHT_DS));
+        assert_eq!((c.bottom.x, c.bottom.y, c.bottom.w, c.bottom.h), ((BOT_WIDTH_3DS - WIDTH_DS) / 2, 0, WIDTH_DS, HEIGHT_DS));
+        // One pixel in from each edge of the same picture.
+        let p = find("Native Pokémon DS");
+        assert_eq!((p.top.y, p.top.h), (HEIGHT_3DS - HEIGHT_DS + 1, HEIGHT_DS - 2));
+        assert_eq!(find("Native PMD:BRT").bottom.y, 0);
+    }
+
+    /// Centred crops are the same whichever way up the table is read.
+    #[test]
+    fn centred_3ds_crops_are_unchanged() {
+        for name in ["3DS", "16:10", "Scaled DS", "Native GBA", "VC GB", "VC SNES", "VC NES", "Scaled Pokémon DS"] {
+            let c = find(name);
+            assert_eq!(c.top.y * 2 + c.top.h, HEIGHT_3DS, "{name}");
+        }
+        assert_eq!(find("3DS").bottom.y, 0);
+    }
+
+    /// Every crop stays inside its screen.
+    #[test]
+    fn crops_fit_their_screens() {
+        for c in CROPS_3DS {
+            assert!(c.top.x + c.top.w <= TOP_WIDTH_3DS && c.top.y + c.top.h <= HEIGHT_3DS, "{}", c.name);
+            assert!(c.bottom.w == 0 || (c.bottom.x + c.bottom.w <= BOT_WIDTH_3DS && c.bottom.y + c.bottom.h <= HEIGHT_3DS), "{}", c.name);
         }
     }
 }
