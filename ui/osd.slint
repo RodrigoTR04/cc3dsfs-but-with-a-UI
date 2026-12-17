@@ -1,0 +1,1611 @@
+// Building blocks of the menu: an on-screen-display panel with Miller
+// columns (categories, settings, editor). All shapes are drawn here; the
+// menu's data and navigation live in app.slint.
+
+import { Theme } from "theme.slint";
+
+// What a settings row is, and so how it is drawn and what the keys do.
+export global Kind {
+    out property <int> hidden: 0;
+    // Switch: Left = Off, Right = On, Enter toggles.
+    out property <int> toggle: 1;
+    // One of a list: Left / Right step (wrapping), Enter opens the list.
+    out property <int> choice: 2;
+    // Number: Left / Right step, Enter opens the editor.
+    out property <int> slider: 3;
+    // One action, its button on the right.
+    out property <int> button: 4;
+    // Read-only, a short value on the right.
+    out property <int> info: 5;
+    // Read-only, its text in full under the label.
+    out property <int> text: 6;
+    // Read-only, a key / description table under the label.
+    out property <int> keys: 7;
+    // Heading of a list of rows.
+    out property <int> head: 8;
+    // List row: label, hint and buttons.
+    out property <int> list: 9;
+    // Amber notice box.
+    out property <int> notice: 10;
+}
+
+export struct OsdKey {
+    k: string,
+    v: string,
+}
+
+export struct OsdButton {
+    text: string,
+    enabled: bool,
+    primary: bool,
+}
+
+// One row of a settings page.
+export struct OsdItem {
+    kind: int,
+    id: string,
+    label: string,
+    hint: string,
+    // Key shown as a chip after the label.
+    shortcut: string,
+    // Why it can't be changed now ("" when it can).
+    reason: string,
+    // The value as shown.
+    value: string,
+    on: bool,
+    // Choices: the options and which is current; `visual` names their diagram.
+    options: [string],
+    index: int,
+    visual: string,
+    // Sliders.
+    minimum: float,
+    maximum: float,
+    step: float,
+    number: float,
+    suffix: string,
+    decimals: int,
+    buttons: [OsdButton],
+    pairs: [OsdKey],
+    // List rows: the list's heading and the row's index in it.
+    group: string,
+    row: int,
+}
+
+// An entry in the first column: a settings page or a global action.
+export struct OsdCat {
+    id: string,
+    title: string,
+    icon: string,
+    live: bool,
+}
+
+export struct OsdAction {
+    id: string,
+    text: string,
+    icon: string,
+    shortcut: string,
+    enabled: bool,
+    primary: bool,
+}
+
+// A key legend in the footer. `keys`: 1 up/down, 2 left/right, 3 right,
+// 4 right + enter, 5 enter, 6 escape, 7 digits + enter.
+export struct OsdLegend {
+    keys: int,
+    label: string,
+    key: string,
+}
+
+export global Osd {
+    // Values that read as "nothing set" are dimmed.
+    public pure function offish(t: string) -> bool {
+        return t == "Off" || t == "Normal" || t == "Empty" || t == "Default";
+    }
+    // Rows the cursor stops on.
+    public pure function stop(kind: int) -> bool {
+        return (kind >= Kind.toggle && kind <= Kind.button) || kind == Kind.list;
+    }
+    // Rows whose value Left / Right change (the theme is picked with Enter).
+    public pure function steps(item: OsdItem) -> bool {
+        return (item.kind == Kind.toggle || item.kind == Kind.choice || item.kind == Kind.slider) && item.visual != "theme";
+    }
+    public pure function number(item: OsdItem, v: float) -> string {
+        return v.to-fixed(item.decimals);
+    }
+}
+
+// Small pixel-aligned glyphs (font arrows and symbols differ per font).
+export component Glyph inherits Path {
+    in property <string> name;
+    in property <color> tint: Theme.fg2;
+    property <bool> solid: name == "up" || name == "down" || name == "left" || name == "right" || name == "warn";
+    property <float> w: name == "enter" ? 10 : name == "chev-l" || name == "chev-r" ? 5 : name == "ban" || name == "warn" || name == "info" ? 9 : 8;
+    property <float> h: name == "chev-l" || name == "chev-r" || name == "ban" || name == "info" ? 9 : 8;
+    width: self.w * 1px;
+    height: self.h * 1px;
+    viewbox-width: self.w;
+    viewbox-height: self.h;
+    commands: name == "up" ? "M4 2 L7.5 6 L0.5 6 Z"
+        : name == "down" ? "M4 6 L0.5 2 L7.5 2 Z"
+        : name == "left" ? "M2 4 L6 0.5 L6 7.5 Z"
+        : name == "right" ? "M6 4 L2 0.5 L2 7.5 Z"
+        : name == "enter" ? "M8.5 0.5 V4 H1.5 M3.5 1.8 L1.3 4 L3.5 6.2"
+        : name == "chev-l" ? "M4.5 0.5 L0.8 4.5 L4.5 8.5"
+        : name == "chev-r" ? "M0.5 0.5 L4.2 4.5 L0.5 8.5"
+        : name == "ban" ? "M0.6 4.5 A3.9 3.9 0 1 0 8.4 4.5 A3.9 3.9 0 1 0 0.6 4.5 M1.8 1.8 L7.2 7.2"
+        : name == "warn" ? "M4.5 0 L9 8 L0 8 Z"
+        : name == "info" ? "M0.6 4.5 A3.9 3.9 0 1 0 8.4 4.5 A3.9 3.9 0 1 0 0.6 4.5 M4.5 4 V6.6 M4.5 2.4 V2.6"
+        : "";
+    fill: self.solid ? self.tint : transparent;
+    stroke: self.solid ? transparent : self.tint;
+    stroke-width: name == "enter" || name == "chev-l" || name == "chev-r" ? 1.2px : 1.1px;
+}
+
+// 24x24 line icons.
+export component OsdIcon inherits Path {
+    in property <string> name;
+    in property <color> tint: Theme.fg2;
+    in property <length> size: 16px;
+    width: self.size;
+    height: self.size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: self.tint;
+    stroke-width: self.size > 18px ? 1.5px : 1.2px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+    commands: name == "connect" ? "M7 7 H17 V13 A5 5 0 0 1 7 13 Z M10 3 V7 M14 3 V7 M12 18 V21"
+        : name == "layout" ? "M6 2.5 H18 V10.5 H6 Z M7.5 13.5 H16.5 V21.5 H7.5 Z"
+        : name == "video" ? "M2.5 5 H21.5 V18 H2.5 Z M8 21 H16"
+        : name == "audio" ? "M4 9 H8 L13 5 V19 L8 15 H4 Z M16.5 8.5 A5 5 0 0 1 16.5 15.5 M19 6 A8.5 8.5 0 0 1 19 18"
+        : name == "depth" ? "M3 8 L12 3 L21 8 L12 13 Z M3 8 V16 L12 21 L21 16 V8 M12 13 V21"
+        : name == "profiles" ? "M5.5 8 A3.5 3.5 0 1 0 12.5 8 A3.5 3.5 0 1 0 5.5 8 M2.5 20 A6.5 6.5 0 0 1 15.5 20 M16 4.5 A3.5 3.5 0 0 1 16 11.5 M18 14 A6 6 0 0 1 21.5 20"
+        : name == "presets" ? "M12 3 L14.6 8.6 L20.6 9.2 L16.1 13.2 L17.4 19.2 L12 16.2 L6.6 19.2 L7.9 13.2 L3.4 9.2 L9.4 8.6 Z"
+        : name == "theme" ? "M12 3 A9 9 0 1 0 12 21 C13.4 21 14 20 13.5 18.8 C12.9 17.5 13.8 16 15.3 16 H18 A3 3 0 0 0 21 13 A9 9 0 0 0 12 3 Z M6.3 11 A1.2 1.2 0 1 0 8.7 11 A1.2 1.2 0 1 0 6.3 11 M9.3 7 A1.2 1.2 0 1 0 11.7 7 A1.2 1.2 0 1 0 9.3 7 M14.3 7.5 A1.2 1.2 0 1 0 16.7 7.5 A1.2 1.2 0 1 0 14.3 7.5"
+        : name == "status" ? "M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 M12 11 V17 M12 7.5 V8"
+        : name == "power" ? "M12 3 V12 M6.3 6.5 A8 8 0 1 0 17.7 6.5"
+        : name == "camera" ? "M4 7 H7.5 L9 5 H15 L16.5 7 H20 V19 H4 Z M8.5 13 A3.5 3.5 0 1 0 15.5 13 A3.5 3.5 0 1 0 8.5 13"
+        : name == "fullscreen" ? "M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15"
+        : name == "play" ? "M7 4.5 V19.5 L19 12 Z"
+        : name == "close" ? "M6 6 L18 18 M18 6 L6 18"
+        : name == "back" ? "M15 5 L8 12 L15 19"
+        : "";
+}
+
+// A key cap: text, or a glyph.
+export component Kbd inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <color> tint: Theme.fg2;
+    in property <color> edge: #ffffff4d;
+    in property <length> min-w: 16px;
+    in property <length> font-size: 10px;
+    height: 16px;
+    width: max(self.min-w, self.glyph != "" ? 14px : label.preferred-width + 8px);
+    border-width: 1px;
+    border-radius: 2px;
+    border-color: self.edge;
+    label := Text {
+        text: root.glyph != "" ? "" : root.text;
+        color: root.tint;
+        font-size: root.font-size;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    if root.glyph != "": Glyph {
+        name: root.glyph;
+        tint: root.tint;
+    }
+}
+
+// A controller button (A, B) in a circle.
+export component Pad inherits Rectangle {
+    in property <string> text;
+    width: 15px;
+    height: 15px;
+    border-radius: 7.5px;
+    border-width: 1px;
+    border-color: #ffffff66;
+    Text {
+        text: root.text;
+        color: Theme.fg2;
+        font-size: 9px;
+        font-weight: 700;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// A switch's state.
+export component Led inherits Rectangle {
+    in property <bool> on;
+    // On an accent (selected) row: drawn in the row's text colour.
+    in property <bool> inverse;
+    in property <color> ink;
+    in property <bool> dim;
+    width: 7px;
+    height: 7px;
+    background: self.inverse ? (self.on ? self.ink : transparent) : self.on ? (self.dim ? Theme.dimmer : Theme.accent-hi) : #262b31;
+    border-width: self.inverse || !self.on ? 1px : 0;
+    border-color: self.inverse ? self.ink : #ffffff24;
+    drop-shadow-blur: self.on && !self.inverse && !self.dim ? 6px : 0;
+    drop-shadow-color: Theme.accent-hi;
+}
+
+// Ten-segment gauge shown in a slider's row.
+export component MiniGauge inherits Rectangle {
+    in property <float> f;
+    in property <float> zero-at;
+    in property <bool> bipolar;
+    in property <color> ink;
+    in property <color> off-ink: #ffffff21;
+    width: 39px;
+    height: 10px;
+    for i in 10: Rectangle {
+        property <float> c: (i + 0.5) / 10;
+        x: i * 4px;
+        width: 3px;
+        height: 10px;
+        background: (root.bipolar ? (self.c >= min(root.zero-at, root.f) && self.c <= max(root.zero-at, root.f)) : self.c <= root.f) ? root.ink : root.off-ink;
+    }
+}
+
+// Little pictures of a choice's options: layouts, rotations, 3D modes…
+// Drawn in a 48x36 box (rotation 36x36, theme 24x24), scaled to fit.
+export component Diagram inherits Rectangle {
+    in property <string> visual;
+    in property <int> index;
+    in property <color> ink: Theme.accent-hi;
+    property <float> vw: visual == "rotation" ? 36 : visual == "theme" ? 24 : 48;
+    property <float> vh: visual == "rotation" ? 36 : visual == "theme" ? 24 : 36;
+    property <float> s: min(root.width / 1px / self.vw, root.height / 1px / self.vh);
+    property <length> ox: (root.width - self.vw * self.s * 1px) / 2;
+    property <length> oy: (root.height - self.vh * self.s * 1px) / 2;
+    property <length> sw: 1.5px * self.s;
+
+    // Filled shapes (the top screen, the picture).
+    property <string> fills: visual == "layout" ? (index == 0 ? "M12 2 h24 v15 h-24 Z" : index == 1 ? "M12 19 h24 v15 h-24 Z" : index == 2 ? "M1 10 h25 v16 h-25 Z" : index == 3 ? "M22 10 h25 v16 h-25 Z" : index == 4 ? "M4 5 h40 v26 h-40 Z" : "")
+        : visual == "tate" ? (index == 1 ? "M26 8 h13 v20 h-13 Z" : index == 2 ? "M9 8 h13 v20 h-13 Z" : "M14 3 h20 v13 h-20 Z")
+        : visual == "rotation" ? (Math.mod(index, 2) == 0 ? "M6 10 h24 v16 h-24 Z" : "M10 6 h16 v24 h-16 Z")
+        : visual == "mode3d" ? (index == 0 ? "M10 7 h28 v22 h-28 Z" : index == 1 ? "M2 9 h21 v18 h-21 Z M25 9 h21 v18 h-21 Z" : "")
+        : visual == "filter" ? "M4 4 h40 v28 h-40 Z"
+        : "";
+    // Outlines and lines.
+    property <string> lines: visual == "layout" ? (index == 0 ? "M14.5 19 h19 v15 h-19 Z" : index == 1 ? "M14.5 2 h19 v15 h-19 Z" : index == 2 ? "M28 11 h19 v14 h-19 Z" : index == 3 ? "M1 11 h19 v14 h-19 Z" : index == 5 ? "M8 4 h32 v28 h-32 Z" : "")
+        : visual == "tate" ? (index == 1 ? "M11 10 h13 v16 h-13 Z" : index == 2 ? "M24 10 h13 v16 h-13 Z" : "M16 18 h16 v13 h-16 Z")
+        : visual == "mode3d" ? (index == 2 ? "M23 18 h2" : index == 3 ? "M8 6 h32 v24 h-32 Z M9 9 h30 M9 17 h30 M9 25 h30" : "")
+        : visual == "filter" ? (index == 1 ? "M6 4 V32 M12 4 V32 M18 4 V32 M24 4 V32 M30 4 V32 M36 4 V32 M42 4 V32 M4 6 H44 M4 12 H44 M4 18 H44 M4 24 H44 M4 30 H44"
+            : index == 2 ? "M6 4 V32 M9 4 V32 M12 4 V32 M15 4 V32 M18 4 V32 M21 4 V32 M24 4 V32 M27 4 V32 M30 4 V32 M33 4 V32 M36 4 V32 M39 4 V32 M42 4 V32 M4 6 H44 M4 9 H44 M4 12 H44 M4 15 H44 M4 18 H44 M4 21 H44 M4 24 H44 M4 27 H44 M4 30 H44"
+            : index == 3 ? "M5 8 H43 M5 12 H43 M5 16 H43 M5 20 H43 M5 24 H43 M5 28 H43" : "")
+        : visual == "anaglyph" ? "M3 14 h42"
+        : visual == "color" ? "M4 6 h40 v24 h-40 Z"
+        : "";
+    property <float> line-w: visual == "filter" ? (index == 3 ? 1.2 : 0.8) : visual == "mode3d" && index == 3 ? 1.6 : 1.5;
+
+    Path {
+        x: root.ox;
+        y: root.oy;
+        width: root.vw * root.s * 1px;
+        height: root.vh * root.s * 1px;
+        viewbox-width: root.vw;
+        viewbox-height: root.vh;
+        commands: root.fills;
+        fill: root.ink.with-alpha(0.35);
+        stroke: root.ink;
+        stroke-width: root.sw;
+        visible: root.fills != "";
+    }
+    Path {
+        x: root.ox;
+        y: root.oy;
+        width: root.vw * root.s * 1px;
+        height: root.vh * root.s * 1px;
+        viewbox-width: root.vw;
+        viewbox-height: root.vh;
+        commands: root.lines;
+        fill: transparent;
+        stroke: root.ink;
+        stroke-width: root.line-w * root.s * 1px;
+        visible: root.lines != "";
+    }
+    // Rotation: the mark on the top edge of the screen.
+    if visual == "rotation": Path {
+        x: root.ox;
+        y: root.oy;
+        width: root.vw * root.s * 1px;
+        height: root.vh * root.s * 1px;
+        viewbox-width: root.vw;
+        viewbox-height: root.vh;
+        commands: root.index == 1 ? "M22 10 v6" : root.index == 2 ? "M26 22 h-6" : root.index == 3 ? "M14 26 v-6" : "M10 14 h6";
+        stroke: root.ink;
+        stroke-width: 2.5px * root.s;
+    }
+    // Row interleaved: every other row dimmer.
+    if visual == "mode3d" && index == 3: Path {
+        x: root.ox;
+        y: root.oy;
+        width: root.vw * root.s * 1px;
+        height: root.vh * root.s * 1px;
+        viewbox-width: root.vw;
+        viewbox-height: root.vh;
+        commands: "M9 13 h30 M9 21 h30";
+        stroke: root.ink.with-alpha(0.4);
+        stroke-width: 1.6px * root.s;
+    }
+    // Left / right eye letters.
+    if visual == "mode3d" && index == 0: Text {
+        x: root.ox + 10px * root.s;
+        y: root.oy + 7px * root.s;
+        width: 28px * root.s;
+        height: 22px * root.s;
+        text: "L";
+        color: root.ink;
+        font-size: 9px * root.s;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if visual == "mode3d" && index == 1: Text {
+        x: root.ox + 2px * root.s;
+        y: root.oy + 9px * root.s;
+        width: 21px * root.s;
+        height: 18px * root.s;
+        text: "L";
+        color: root.ink;
+        font-size: 8px * root.s;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if visual == "mode3d" && index == 1: Text {
+        x: root.ox + 25px * root.s;
+        y: root.oy + 9px * root.s;
+        width: 21px * root.s;
+        height: 18px * root.s;
+        text: "R";
+        color: root.ink;
+        font-size: 8px * root.s;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    // 3D glasses: two lenses.
+    if visual == "mode3d" && index == 2: Rectangle {
+        x: root.ox + 7px * root.s;
+        y: root.oy + 10px * root.s;
+        width: 16px * root.s;
+        height: 16px * root.s;
+        border-radius: self.width / 2;
+        border-width: root.sw;
+        border-color: #ff4040;
+    }
+    if visual == "mode3d" && index == 2: Rectangle {
+        x: root.ox + 25px * root.s;
+        y: root.oy + 10px * root.s;
+        width: 16px * root.s;
+        height: 16px * root.s;
+        border-radius: self.width / 2;
+        border-width: root.sw;
+        border-color: #30e0ff;
+    }
+    // Glasses styles: the two lens colours.
+    if visual == "anaglyph": Rectangle {
+        x: root.ox + 5px * root.s;
+        y: root.oy + 12px * root.s;
+        width: 16px * root.s;
+        height: 12px * root.s;
+        border-radius: 4px * root.s;
+        background: (root.index == 2 ? #30ff60 : root.index == 3 ? #ffbf00 : #ff3030).with-alpha(root.index == 1 ? 0.45 : 0.8);
+    }
+    if visual == "anaglyph": Rectangle {
+        x: root.ox + 27px * root.s;
+        y: root.oy + 12px * root.s;
+        width: 16px * root.s;
+        height: 12px * root.s;
+        border-radius: 4px * root.s;
+        background: (root.index == 2 ? #ff30ff : root.index == 3 ? #3050ff : #30e0ff).with-alpha(root.index == 1 ? 0.45 : 0.8);
+    }
+    // Colour correction: the picture's colour.
+    if visual == "color": Rectangle {
+        x: root.ox + 6px * root.s;
+        y: root.oy + 8px * root.s;
+        width: 36px * root.s;
+        height: 20px * root.s;
+        background: root.index == 1 ? #b7b48f : #4aa3ff;
+    }
+    // Black frame insertion: shown and black frames.
+    if visual == "bfi": Rectangle {
+        property <int> n: root.index == 0 ? 0 : root.index == 1 ? 1 : root.index - 1;
+        for k in 4: Rectangle {
+            property <bool> black: parent.n > 0 && Math.mod(k, parent.n + 1) != 0;
+            x: root.ox + (3 + k * 11) * 1px * root.s;
+            y: root.oy + 10px * root.s;
+            width: 9px * root.s;
+            height: 16px * root.s;
+            border-radius: 1px * root.s;
+            border-width: root.sw;
+            border-color: root.ink;
+            background: root.ink.with-alpha(self.black ? 0.05 : 0.5);
+        }
+    }
+    // Themes: the console colour.
+    if visual == "theme": Rectangle {
+        x: root.ox + 2px * root.s;
+        y: root.oy + 2px * root.s;
+        width: 20px * root.s;
+        height: 20px * root.s;
+        border-radius: self.width / 2;
+        background: Theme.swatches[root.index];
+    }
+}
+
+// A scrolling column. Rows call `reveal` with their absolute position to be
+// scrolled into view.
+export component OsdScroll inherits Rectangle {
+    in property <length> pad-top: 4px;
+    in property <length> pad-bottom: 8px;
+    clip: true;
+
+    public function reveal(abs-y: length, h: length) {
+        let top = abs-y - flick.absolute-position.y;
+        if (top < 0) {
+            flick.content-y = min(0, flick.content-y - top);
+        } else if (top + h > flick.height) {
+            flick.content-y = max(min(0, flick.height - flick.content-height), flick.content-y - (top + h - flick.height));
+        }
+    }
+    public function to-top() {
+        flick.content-y = 0;
+    }
+    public function scroll-by(d: length) {
+        flick.content-y = max(min(0, flick.height - flick.content-height), min(0, flick.content-y - d));
+    }
+
+    flick := Flickable {
+        content-width: self.width;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: flick.width;
+            padding-top: root.pad-top;
+            padding-bottom: root.pad-bottom;
+            @children
+        }
+    }
+    // Thin scroll bar.
+    if flick.content-height > flick.height + 1px: Rectangle {
+        x: root.width - 3px;
+        width: 2px;
+        y: -flick.content-y / flick.content-height * root.height;
+        height: max(16px, root.height * root.height / flick.content-height);
+        background: #ffffff33;
+    }
+}
+
+// A column heading.
+export component ColumnHead inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <string> tag;
+    // The icon rail's heading: a "menu" icon.
+    in property <bool> menu-icon;
+    height: 28px;
+    if root.menu-icon: Path {
+        width: 13px;
+        height: 13px;
+        viewbox-width: 13;
+        viewbox-height: 13;
+        commands: "M1 3 H12 M1 6.5 H12 M1 10 H12";
+        stroke: root.active ? Theme.fg : Theme.dim;
+        stroke-width: 1.2px;
+    }
+    if !root.menu-icon: HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.text.to-uppercase();
+            color: root.active ? Theme.fg : Theme.dim;
+            font-size: 10.5px;
+            letter-spacing: 1.7px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.tag != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: tag-text.preferred-width + 12px;
+            height: 14px;
+            border-width: 1px;
+            border-color: Theme.accent-hi;
+            tag-text := Text {
+                text: root.tag;
+                color: Theme.accent-hi;
+                font-size: 9.5px;
+                letter-spacing: 1.3px;
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: root.active ? Theme.accent-hi : Theme.line2;
+    }
+}
+
+// A first-column entry: a page (number, icon, title, live dot, chevron) or
+// a global action (icon, title, key).
+export component NavRow inherits Rectangle {
+    in property <string> num;
+    in property <string> icon;
+    in property <string> title;
+    in property <bool> live;
+    in property <bool> page;
+    in property <string> shortcut;
+    in property <bool> primary;
+    in property <bool> disabled;
+    in property <bool> foc;
+    in property <bool> sel;
+    in property <bool> rail;
+    in property <bool> show-num: true;
+    callback clicked;
+    callback reveal(length, length);
+    property <color> ink: root.foc ? (root.disabled ? #ffffff : Theme.accent-fg) : root.disabled ? Theme.dimmer : root.primary ? Theme.accent-hi : Theme.fg;
+    height: 30px;
+    background: root.foc ? (root.disabled ? Theme.accent-muted : Theme.accent) : root.sel ? Theme.sel : touch.has-hover ? Theme.hover : transparent;
+    changed foc => {
+        if (self.foc) {
+            self.reveal(self.absolute-position.y, self.height);
+        }
+    }
+    if root.sel: Rectangle {
+        x: 0;
+        width: 3px;
+        background: Theme.accent-hi;
+    }
+    if root.rail: OsdIcon {
+        name: root.icon;
+        tint: root.foc || root.primary || root.disabled ? root.ink : Theme.fg2;
+    }
+    if !root.rail: HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        if root.show-num: Text {
+            width: 16px;
+            text: root.num;
+            color: root.foc ? root.ink : Theme.dimmer;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 16px;
+            OsdIcon {
+                name: root.icon;
+                tint: root.foc || root.primary || root.disabled ? root.ink : Theme.fg2;
+            }
+        }
+        Text {
+            text: root.title.to-uppercase();
+            color: root.ink;
+            font-size: Theme.font-nav;
+            letter-spacing: 1.2px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        // Live-page marker: a drawn 4px square (a font bullet renders as a speck).
+        if root.page: Rectangle {
+            width: 8px;
+            if root.live: Rectangle {
+                x: 2px;
+                y: round((parent.height - 4px) / 2 / 1px) * 1px;
+                width: 4px;
+                height: 4px;
+                background: root.foc ? root.ink : Theme.accent-hi;
+            }
+        }
+        if root.page: Rectangle {
+            width: 8px;
+            Glyph {
+                x: parent.width - self.width;
+                name: "chev-r";
+                tint: root.foc ? root.ink : Theme.dimmer;
+            }
+        }
+        if root.shortcut != "": Rectangle {
+            width: chip.width;
+            chip := Kbd {
+                text: root.shortcut;
+                tint: root.foc ? root.ink : root.disabled ? Theme.dimmer : Theme.fg2;
+                edge: root.foc ? root.ink.with-alpha(0.5) : #ffffff4d;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// "[ TEXT ]" button inside a row.
+component RowButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <color> ink;
+    in property <color> off-ink;
+    callback clicked;
+    width: label.preferred-width;
+    height: 20px;
+    label := Text {
+        text: "[ " + root.text.to-uppercase() + " ]";
+        color: root.enabled ? root.ink : root.off-ink;
+        font-size: Theme.font-small;
+        letter-spacing: 1.1px;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        y: parent.height - 3px;
+        height: 1px;
+        background: root.ink;
+        visible: touch.has-hover && root.enabled;
+    }
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// One row of the settings column.
+export component OsdRow inherits Rectangle {
+    in property <OsdItem> item;
+    // The page's selected row, and whether its column has the keyboard.
+    in property <bool> cursor;
+    in property <bool> active;
+    callback select();
+    // The value or its indicator was clicked: toggle, or step a choice
+    // (back when the ‹ of the selected row was clicked).
+    callback cycle(int);
+    // Show every row's hint under its label (single-column windows, where
+    // the editor column with the hint isn't on screen).
+    in property <bool> show-hints;
+    callback run(int);
+    callback reveal(length, length);
+
+    property <int> kind: root.item.kind;
+    property <bool> foc: root.cursor && root.active;
+    property <bool> sel: root.cursor && !root.active;
+    property <bool> dis: root.item.reason != "";
+    property <bool> regular: (root.kind >= Kind.toggle && root.kind <= Kind.keys) || root.kind == Kind.list;
+    property <bool> is-theme: root.item.visual == "theme";
+    property <bool> clickable: Osd.stop(root.kind);
+    property <color> ink: root.dis ? #ffffff : Theme.accent-fg;
+    property <color> c-label: root.foc ? root.ink : root.dis ? Theme.dimmer : Theme.fg;
+    property <color> c-value: root.foc ? root.ink : root.dis ? Theme.dimmer : root.kind == Kind.info ? Theme.fg2 : Osd.offish(root.item.value) ? Theme.dim : Theme.accent-hi;
+    property <color> c-sub: root.foc ? root.ink : Theme.dim;
+    property <float> frac: (root.item.number - root.item.minimum) / max(0.0001, root.item.maximum - root.item.minimum);
+
+    background: root.foc ? (root.dis ? Theme.accent-muted : Theme.accent) : root.sel ? Theme.sel : touch.has-hover && root.clickable ? Theme.hover : transparent;
+
+    changed cursor => {
+        if (self.cursor) {
+            self.reveal(self.absolute-position.y, self.height);
+        }
+    }
+
+    if root.sel: Rectangle {
+        x: 0;
+        width: 3px;
+        background: Theme.accent-hi;
+    }
+
+    touch := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => {
+            root.select();
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: root.kind == Kind.head ? 10px : root.kind == Kind.notice ? 6px : root.regular ? 5px : 0;
+        padding-bottom: root.kind == Kind.head ? 4px : root.kind == Kind.notice ? 6px : root.regular ? 5px : 0;
+        spacing: 2px;
+
+        // List heading: small capitals with a rule, and its hint.
+        if root.kind == Kind.head: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.item.label.to-uppercase();
+                color: Theme.dim;
+                font-size: Theme.font-tiny;
+                letter-spacing: 1.6px;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                Rectangle {
+                    y: parent.height / 2;
+                    height: 1px;
+                    background: Theme.line2;
+                }
+            }
+        }
+        if root.kind == Kind.head && root.item.hint != "": Text {
+            text: root.item.hint;
+            color: Theme.dim;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+            // Explicit: a wrapped text needs its real width to measure its height.
+            width: root.width - 20px;
+        }
+
+        if root.kind == Kind.notice: Rectangle {
+            border-width: 1px;
+            border-color: Theme.warn.with-alpha(0.5);
+            background: Theme.warn.with-alpha(0.07);
+            Rectangle {
+                x: 0;
+                width: 3px;
+                background: Theme.warn;
+            }
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 9px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                spacing: 3px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        width: 9px;
+                        Glyph {
+                            name: "warn";
+                            tint: Theme.warn;
+                        }
+                    }
+                    Text {
+                        text: root.item.label.to-uppercase();
+                        color: Theme.warn;
+                        font-size: 10.5px;
+                        letter-spacing: 1.5px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Text {
+                    text: root.item.hint;
+                    color: Theme.fg2;
+                    font-size: 11.5px;
+                    wrap: word-wrap;
+                    // Explicit: a wrapped text needs its real width to measure its height.
+                    width: root.width - 43px;
+                }
+            }
+        }
+
+        // Label (and key), value, indicator.
+        if root.regular: HorizontalLayout {
+            spacing: 8px;
+            min-height: 20px;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 7px;
+                Text {
+                    text: root.item.label;
+                    color: root.c-label;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                }
+                if root.item.shortcut != "": Rectangle {
+                    width: label-key.width;
+                    label-key := Kbd {
+                        text: root.item.shortcut;
+                        font-size: 9.5px;
+                        height: 14px;
+                        tint: root.foc ? root.ink : Theme.dim;
+                        edge: root.foc ? root.ink.with-alpha(0.45) : #ffffff2e;
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            // Value and indicator: a click toggles or steps a switch or a choice.
+            Rectangle {
+                horizontal-stretch: 0;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if root.kind == Kind.choice && !root.is-theme: Rectangle {
+                        width: 5px;
+                        Glyph {
+                            name: "chev-l";
+                            tint: root.ink;
+                            visible: root.foc;
+                        }
+                    }
+                    if root.kind == Kind.slider: Rectangle {
+                        width: 39px;
+                        MiniGauge {
+                            bipolar: root.item.minimum < 0 && root.item.maximum > 0;
+                            zero-at: (0 - root.item.minimum) / max(0.0001, root.item.maximum - root.item.minimum);
+                            f: root.frac;
+                            ink: root.foc ? root.ink : root.dis ? Theme.dimmer : Theme.accent-hi;
+                            off-ink: root.foc ? root.ink.with-alpha(0.25) : #ffffff21;
+                        }
+                    }
+                    if root.kind <= Kind.slider || root.kind == Kind.info: Text {
+                        text: root.item.value;
+                        color: root.c-value;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                        max-width: 190px;
+                    }
+                    if root.kind == Kind.button: RowButton {
+                        y: (parent.height - self.height) / 2;
+                        text: root.item.buttons[0].text;
+                        enabled: root.item.buttons[0].enabled;
+                        ink: root.foc ? root.ink : Theme.accent-hi;
+                        off-ink: root.foc ? root.ink.with-alpha(0.5) : Theme.dimmer;
+                        clicked => {
+                            root.run(0);
+                        }
+                    }
+                    if root.kind == Kind.list: HorizontalLayout {
+                        spacing: 10px;
+                        for b[i] in root.item.buttons: RowButton {
+                            text: b.text;
+                            enabled: b.enabled;
+                            ink: root.foc ? root.ink : Theme.accent-hi;
+                            off-ink: root.foc ? root.ink.with-alpha(0.5) : Theme.dimmer;
+                            clicked => {
+                                root.run(i);
+                            }
+                        }
+                    }
+                    // A fixed slot so every value ends on the same edge.
+                    Rectangle {
+                        width: 9px;
+                        if root.kind == Kind.toggle: Led {
+                            x: parent.width - self.width;
+                            on: root.item.on;
+                            inverse: root.foc;
+                            ink: root.ink;
+                            dim: root.dis;
+                        }
+                        if root.kind == Kind.choice && !root.is-theme: Glyph {
+                            x: parent.width - self.width;
+                            name: "chev-r";
+                            tint: root.ink;
+                            visible: root.foc;
+                        }
+                    }
+                }
+                if (root.kind == Kind.toggle || (root.kind == Kind.choice && !root.is-theme)): TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.cycle(root.foc && root.kind == Kind.choice && self.mouse-x < 13px ? -1 : 1);
+                    }
+                }
+            }
+        }
+
+        // One-line hint under buttons and list rows.
+        if (root.kind == Kind.button || root.kind == Kind.list) && root.item.hint != "": Text {
+            text: root.item.hint;
+            color: root.c-sub;
+            font-size: Theme.font-small;
+            overflow: elide;
+        }
+        if root.show-hints && (root.kind == Kind.toggle || root.kind == Kind.choice || root.kind == Kind.slider) && root.item.hint != "": Text {
+            text: root.item.hint;
+            color: root.c-sub;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+            width: root.width - 20px;
+        }
+        // Long read-only text, in full.
+        if root.kind == Kind.text && root.item.hint != "": Text {
+            text: root.item.hint;
+            color: root.foc ? root.ink : Theme.fg2;
+            font-size: 11.5px;
+            wrap: word-wrap;
+            // Explicit: a wrapped text needs its real width to measure its height.
+            width: root.width - 20px;
+        }
+        // Key / description table.
+        if root.kind == Kind.keys: VerticalLayout {
+            padding-top: 4px;
+            spacing: 5px;
+            for p in root.item.pairs: HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    width: 104px;
+                    height: 16px;
+                    Kbd {
+                        x: parent.width - self.width;
+                        text: p.k;
+                        min-w: 24px;
+                    }
+                }
+                Text {
+                    text: p.v;
+                    color: Theme.fg2;
+                    font-size: 11.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        // Why it can't be changed.
+        if root.dis: HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 9px;
+                Glyph {
+                    name: "ban";
+                    tint: root.foc ? root.ink : Theme.warn.with-alpha(0.85);
+                }
+            }
+            Text {
+                text: root.item.reason;
+                color: root.foc ? root.ink : Theme.warn.with-alpha(0.85);
+                font-size: Theme.font-small;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// An entry of the editor's option list.
+component OptRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> cur;
+    in property <bool> foc;
+    in property <bool> dis;
+    in property <bool> mark: true;
+    in property <string> visual;
+    in property <int> index;
+    in property <bool> enter;
+    callback clicked;
+    callback reveal(length, length);
+    property <color> ink: root.dis ? #ffffff : Theme.accent-fg;
+    min-height: 28px;
+    background: root.foc ? (root.dis ? Theme.accent-muted : Theme.accent) : touch.has-hover && !root.dis ? Theme.hover : transparent;
+    changed foc => {
+        if (self.foc) {
+            self.reveal(self.absolute-position.y, self.height);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing: 9px;
+        if root.mark: Rectangle {
+            width: 8px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                background: root.cur ? (root.foc ? root.ink : root.dis ? Theme.dimmer : Theme.accent-hi) : transparent;
+                border-width: root.cur ? 0 : 1px;
+                border-color: root.foc ? root.ink.with-alpha(0.6) : #ffffff40;
+            }
+        }
+        if root.visual != "": Diagram {
+            width: 32px;
+            height: 24px;
+            visual: root.visual;
+            index: root.index;
+            ink: root.foc ? root.ink : root.dis ? Theme.dimmer : Theme.fg2;
+        }
+        Text {
+            text: root.text;
+            color: root.foc ? root.ink : root.dis ? Theme.dimmer : root.cur ? Theme.accent-hi : Theme.fg;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.enter: Rectangle {
+            width: 10px;
+            Glyph {
+                name: "enter";
+                tint: root.foc ? root.ink : Theme.dim;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: root.dis ? default : pointer;
+        clicked => {
+            if (!root.dis) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// Square − / + button.
+component StepButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 34px;
+    height: 30px;
+    border-width: 1px;
+    border-color: touch.has-hover && root.enabled ? Theme.accent-hi : Theme.line;
+    opacity: root.enabled ? 1 : 0.4;
+    Text {
+        text: root.text;
+        color: Theme.fg;
+        font-size: 16px;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The slider editor: readout, segmented gauge, − / + and a typed number.
+component SliderEditor inherits VerticalLayout {
+    in property <OsdItem> item;
+    in property <bool> active;
+    // Bumped to put the keyboard in the number box, with an optional first character.
+    in property <int> number-request;
+    in property <string> number-char;
+    callback set-number(float);
+    callback nudge(int);
+    callback keys-back();
+    callback activate();
+
+    property <bool> dis: root.item.reason != "";
+    property <bool> bipolar: root.item.minimum < 0 && root.item.maximum > 0;
+    property <float> f: (root.item.number - root.item.minimum) / max(0.0001, root.item.maximum - root.item.minimum);
+    property <float> zero-at: (0 - root.item.minimum) / max(0.0001, root.item.maximum - root.item.minimum);
+    property <int> steps: round((root.item.maximum - root.item.minimum) / max(0.0001, root.item.step));
+    property <int> n: max(1, self.steps <= 40 ? self.steps : round(self.steps / Math.ceil(self.steps / 40)));
+    property <length> avail: root.width - 24px;
+    // Whole-pixel segments.
+    property <length> seg: max(2px, floor((self.avail / 1px - 10 - (self.n - 1) * 2) / self.n) * 1px);
+    property <length> gauge-w: self.seg * self.n + (self.n - 1) * 2px + 10px;
+    property <string> num-text: Osd.number(root.item, root.item.number);
+
+    function commit() {
+        // A decimal comma works too.
+        let typed = input.text.replace-all(",", ".").replace-all(" ", "");
+        if (typed.is-float()) {
+            root.set-number(typed.to-float());
+        }
+        input.text = Osd.number(root.item, root.item.number);
+    }
+    function gauge-at(px: length) {
+        if (!root.dis) {
+            root.activate();
+            root.set-number(root.item.minimum + max(0, min(1, (px - 5px) / max(1px, gauge.width - 10px))) * (root.item.maximum - root.item.minimum));
+        }
+    }
+
+    init => {
+        input.text = self.num-text;
+    }
+    changed num-text => {
+        if (!input.has-focus) {
+            input.text = self.num-text;
+        }
+    }
+    changed number-request => {
+        if (!self.dis) {
+            input.focus();
+            if (self.number-char != "") {
+                input.text = self.number-char;
+                input.set-selection-offsets(self.number-char.character-count, self.number-char.character-count);
+            } else {
+                input.select-all();
+            }
+        }
+    }
+
+    padding-left: 12px;
+    padding-right: 12px;
+    spacing: 0;
+
+    HorizontalLayout {
+        padding-top: 14px;
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: root.num-text;
+            color: root.dis ? Theme.dimmer : Theme.fg;
+            font-size: 42px;
+            font-weight: 700;
+        }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: 10px;
+            Text {
+                text: root.item.suffix.replace-all(" ", "").to-uppercase();
+                color: Theme.dim;
+                font-size: 12px;
+                letter-spacing: 1.7px;
+            }
+        }
+    }
+    Rectangle {
+        height: 10px;
+    }
+    HorizontalLayout {
+        alignment: start;
+        gauge := Rectangle {
+            width: root.gauge-w;
+            height: 30px;
+            background: #00000066;
+            border-width: 1px;
+            border-color: root.active ? Theme.accent-hi : Theme.line;
+            if root.active: Rectangle {
+                x: -1px;
+                y: -1px;
+                width: parent.width + 2px;
+                height: parent.height + 2px;
+                border-width: 1px;
+                border-color: Theme.accent-hi;
+            }
+            for i in root.n: Rectangle {
+                property <float> c0: i / root.n;
+                property <float> c1: (i + 1) / root.n;
+                property <float> c: (i + 0.5) / root.n;
+                property <bool> on: root.bipolar ? (self.c >= min(root.zero-at, root.f) && self.c <= max(root.zero-at, root.f)) : (self.c <= root.f + 0.000000001 && root.f > 0);
+                property <bool> zero: root.bipolar && root.zero-at > self.c0 && root.zero-at <= self.c1;
+                x: 5px + i * (root.seg + 2px);
+                y: 5px;
+                width: root.seg;
+                height: parent.height - 10px;
+                background: self.on ? (root.dis ? Theme.dimmer : Theme.accent-hi) : self.zero ? #ffffff59 : #ffffff17;
+            }
+            TouchArea {
+                mouse-cursor: root.dis ? default : pointer;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.gauge-at(self.mouse-x);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        root.gauge-at(self.mouse-x);
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        padding-top: 4px;
+        Rectangle {
+            width: root.gauge-w;
+            height: 14px;
+            Text {
+                x: 0;
+                text: Osd.number(root.item, root.item.minimum);
+                color: Theme.dim;
+                font-size: Theme.font-tiny;
+            }
+            if root.bipolar: Text {
+                x: (parent.width - self.width) / 2;
+                text: "0";
+                color: Theme.dim;
+                font-size: Theme.font-tiny;
+            }
+            Text {
+                x: parent.width - self.width;
+                text: Osd.number(root.item, root.item.maximum);
+                color: Theme.dim;
+                font-size: Theme.font-tiny;
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-top: 12px;
+        alignment: start;
+        HorizontalLayout {
+        width: root.gauge-w;
+        spacing: 6px;
+        StepButton {
+            text: "−";
+            enabled: !root.dis;
+            clicked => {
+                root.activate();
+                root.commit();
+                root.nudge(-1);
+            }
+        }
+        Rectangle {
+            height: 30px;
+            horizontal-stretch: 1;
+            background: #00000073;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.accent-hi : Theme.line;
+            opacity: root.dis ? 0.4 : 1;
+            if input.has-focus: Rectangle {
+                x: -1px;
+                y: -1px;
+                width: parent.width + 2px;
+                height: parent.height + 2px;
+                border-width: 1px;
+                border-color: Theme.accent-hi;
+            }
+            FocusScope {
+                x: 4px;
+                width: parent.width - 8px;
+                // Esc cancels, Up / Down step; Enter commits (below).
+                capture-key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        input.text = root.num-text;
+                        root.keys-back();
+                        return accept;
+                    }
+                    if (e.text == Key.Tab || e.text == Key.Backtab) {
+                        root.commit();
+                        root.keys-back();
+                        return accept;
+                    }
+                    if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                        root.commit();
+                        root.nudge(e.text == Key.UpArrow ? 1 : -1);
+                        input.text = Osd.number(root.item, root.item.number);
+                        input.select-all();
+                        return accept;
+                    }
+                    reject
+                }
+                input := TextInput {
+                    enabled: !root.dis;
+                    color: Theme.fg;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.accent-fg;
+                    accepted => {
+                        root.commit();
+                        root.keys-back();
+                    }
+                    changed has-focus => {
+                        if (!self.has-focus) {
+                            root.commit();
+                        }
+                    }
+                }
+            }
+        }
+        StepButton {
+            text: "+";
+            enabled: !root.dis;
+            clicked => {
+                root.activate();
+                root.commit();
+                root.nudge(1);
+            }
+        }
+        }
+    }
+    Rectangle {
+        height: 6px;
+    }
+    Text {
+        text: "RANGE " + Osd.number(root.item, root.item.minimum) + "–" + Osd.number(root.item, root.item.maximum) + root.item.suffix + " · STEP " + Osd.number(root.item, root.item.step);
+        color: Theme.dim;
+        font-size: Theme.font-tiny;
+        letter-spacing: 1.2px;
+        overflow: elide;
+    }
+}
+
+// The third column: everything about the selected row.
+export component OsdEditor inherits VerticalLayout {
+    in property <OsdItem> item;
+    // The editor column has the keyboard.
+    in property <bool> active;
+    // Highlighted option for the theme and for buttons.
+    in property <int> opt;
+    in property <int> number-request;
+    in property <string> number-char;
+    // An option or a switch state was clicked.
+    callback pick(int);
+    callback run(int);
+    callback set-number(float);
+    callback nudge(int);
+    callback keys-back();
+    // A click in the editor: it takes the keyboard.
+    callback activate();
+    callback reveal(length, length);
+
+    property <int> kind: root.item.kind;
+    property <bool> dis: root.item.reason != "";
+    property <bool> is-theme: root.item.visual == "theme";
+    property <bool> is-row: root.kind == Kind.list;
+    property <int> hi: root.is-theme || root.kind == Kind.button || root.kind == Kind.list ? root.opt : root.kind == Kind.toggle ? (root.item.on ? 1 : 0) : root.item.index;
+
+    padding-bottom: 14px;
+    spacing: 0;
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        spacing: 0;
+        if root.is-row: Text {
+            text: root.item.group.to-uppercase();
+            color: Theme.dim;
+            font-size: Theme.font-tiny;
+            letter-spacing: 1.6px;
+        }
+        Text {
+            text: root.item.label.to-uppercase();
+            color: Theme.fg;
+            font-size: 14px;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            wrap: word-wrap;
+            // Explicit: a wrapped text needs its real width to measure its height.
+            width: root.width - 24px;
+        }
+        if root.item.shortcut != "": HorizontalLayout {
+            padding-top: 6px;
+            spacing: 6px;
+            alignment: start;
+            Text {
+                text: root.is-row ? "KEY" : "SHORTCUT";
+                color: Theme.dim;
+                font-size: Theme.font-tiny;
+                letter-spacing: 1.2px;
+                vertical-alignment: center;
+            }
+            Kbd {
+                text: root.item.shortcut;
+            }
+            if root.is-row: Text {
+                text: "WHILE CAPTURING";
+                color: Theme.dim;
+                font-size: Theme.font-tiny;
+                letter-spacing: 1.2px;
+                vertical-alignment: center;
+            }
+        }
+        if root.item.hint != "": VerticalLayout {
+            padding-top: 8px;
+            Text {
+                text: root.item.hint;
+                color: Theme.fg2;
+                font-size: 12px;
+                wrap: word-wrap;
+                // Explicit: a wrapped text needs its real width to measure its height.
+                width: root.width - 24px;
+            }
+        }
+        if root.dis: Rectangle {
+            height: 10px;
+        }
+        if root.dis: Rectangle {
+            border-width: 1px;
+            border-color: Theme.warn.with-alpha(0.55);
+            background: Theme.warn.with-alpha(0.08);
+            VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                Text {
+                    text: "NOT AVAILABLE";
+                    color: Theme.warn;
+                    font-size: Theme.font-tiny;
+                    letter-spacing: 1.6px;
+                }
+                Text {
+                    text: root.item.reason;
+                    color: Theme.fg2;
+                    font-size: 11.5px;
+                    wrap: word-wrap;
+                    // Explicit: a wrapped text needs its real width to measure its height.
+                    width: root.width - 42px;
+                }
+            }
+        }
+    }
+
+    // Spacing between the text above and the controls below.
+    Rectangle {
+        height: root.kind == Kind.slider ? 0 : 12px;
+    }
+
+    // Framed picture of the current option, with its name under it.
+    if root.kind == Kind.choice && root.item.visual != "": HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-bottom: 12px;
+        Rectangle {
+            height: 128px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: #00000059;
+            Diagram {
+                y: (112px - self.height) / 2;
+                x: (parent.width - self.width) / 2;
+                width: root.is-theme ? 56px : 112px;
+                height: root.is-theme ? 56px : 84px;
+                visual: root.item.visual;
+                index: root.item.index;
+                ink: root.dis ? Theme.dimmer : Theme.accent-hi;
+            }
+            Path {
+                x: 3px;
+                y: 3px;
+                width: 8px;
+                height: 8px;
+                viewbox-width: 8;
+                viewbox-height: 8;
+                commands: "M0.5 8 V0.5 H8";
+                stroke: Theme.fg2;
+                stroke-width: 1px;
+            }
+            Path {
+                x: parent.width - 11px;
+                y: parent.height - 11px;
+                width: 8px;
+                height: 8px;
+                viewbox-width: 8;
+                viewbox-height: 8;
+                commands: "M0 7.5 H7.5 V0";
+                stroke: Theme.fg2;
+                stroke-width: 1px;
+            }
+            Text {
+                y: parent.height - self.height - 7px;
+                width: parent.width;
+                horizontal-alignment: center;
+                text: root.item.options.length > 0 ? root.item.options[root.item.index].to-uppercase() : "";
+                color: Theme.dim;
+                font-size: 9.5px;
+                letter-spacing: 1.3px;
+                overflow: elide;
+            }
+        }
+    }
+
+    if root.kind == Kind.choice || root.kind == Kind.toggle || root.kind == Kind.button || root.kind == Kind.list: Rectangle {
+        height: 1px;
+        background: Theme.line2;
+    }
+    if root.kind == Kind.choice: VerticalLayout {
+        for o[i] in root.item.options: OptRow {
+            text: o;
+            cur: i == root.item.index;
+            foc: root.active && i == root.hi;
+            dis: root.dis;
+            visual: root.item.visual;
+            index: i;
+            clicked => {
+                root.activate();
+                root.pick(i);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+    }
+    if root.kind == Kind.toggle: VerticalLayout {
+        for o[i] in ["OFF", "ON"]: OptRow {
+            text: o;
+            cur: i == (root.item.on ? 1 : 0);
+            foc: root.active && i == root.hi;
+            dis: root.dis;
+            clicked => {
+                root.activate();
+                root.pick(i);
+            }
+        }
+    }
+    if root.kind == Kind.button || root.kind == Kind.list: VerticalLayout {
+        for b[i] in root.item.buttons: OptRow {
+            text: "[ " + b.text.to-uppercase() + " ]";
+            mark: false;
+            foc: root.active && i == root.hi;
+            dis: !b.enabled;
+            enter: b.primary && b.enabled;
+            clicked => {
+                root.activate();
+                root.run(i);
+            }
+        }
+    }
+    if root.kind == Kind.slider: SliderEditor {
+        item: root.item;
+        active: root.active;
+        number-request: root.number-request;
+        number-char: root.number-char;
+        set-number(v) => {
+            root.set-number(v);
+        }
+        nudge(d) => {
+            root.nudge(d);
+        }
+        keys-back => {
+            root.keys-back();
+        }
+        activate => {
+            root.activate();
+        }
+    }
+}
+
+// A key legend in the footer: key caps (and controller buttons), then what they do.
+export component LegendItem inherits HorizontalLayout {
+    in property <OsdLegend> legend;
+    in property <bool> pads: true;
+    callback clicked(string);
+    spacing: 3px;
+    if root.legend.keys == 1: Kbd {
+        y: (parent.height - self.height) / 2;
+        glyph: "up";
+    }
+    if root.legend.keys == 1: Kbd {
+        y: (parent.height - self.height) / 2;
+        glyph: "down";
+    }
+    if root.legend.keys == 2: Kbd {
+        y: (parent.height - self.height) / 2;
+        glyph: "left";
+    }
+    if root.legend.keys == 2 || root.legend.keys == 3 || root.legend.keys == 4: Kbd {
+        y: (parent.height - self.height) / 2;
+        glyph: "right";
+    }
+    if root.legend.keys == 7: Kbd {
+        y: (parent.height - self.height) / 2;
+        text: "0-9";
+    }
+    if root.legend.keys == 4 || root.legend.keys == 5 || root.legend.keys == 7: Kbd {
+        y: (parent.height - self.height) / 2;
+        glyph: "enter";
+    }
+    if root.pads && (root.legend.keys == 4 || root.legend.keys == 5 || root.legend.keys == 7): Pad {
+        y: (parent.height - self.height) / 2;
+        text: "A";
+    }
+    if root.legend.keys == 6: Kbd {
+        y: (parent.height - self.height) / 2;
+        text: "ESC";
+    }
+    if root.pads && root.legend.keys == 6: Pad {
+        y: (parent.height - self.height) / 2;
+        text: "B";
+    }
+    Rectangle {
+        width: label.preferred-width + 3px;
+        label := Text {
+            x: 3px;
+            text: root.legend.label.to-uppercase();
+            color: touch.has-hover ? Theme.fg : Theme.dim;
+            font-size: Theme.font-tiny;
+            letter-spacing: 1.2px;
+            vertical-alignment: center;
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked(root.legend.key);
+            }
+        }
+    }
+}

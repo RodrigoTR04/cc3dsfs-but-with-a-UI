@@ -1,7 +1,11 @@
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, Palette } from "std-widgets.slint";
 import { PixelFilter, FilterStyles } from "filter.slint";
-import { Theme, Icons, Nav } from "theme.slint";
-import { G, ChoiceItem, Hint, GroupTitle, Setting, SwitchSetting, SliderSetting, ChoiceGrid, GSeg, GDropdown, GButton, GStepper, QuickChips, RotateControl, ListButton, Swatches, RailButton } from "graphite.slint";
+import { Theme } from "theme.slint";
+import { Kind, Osd, OsdItem, OsdCat, OsdAction, OsdLegend, Glyph, OsdIcon, Kbd, ColumnHead, OsdScroll, NavRow, OsdRow, OsdEditor, LegendItem } from "osd.slint";
+// The menu's monospace font, embedded so it looks the same everywhere
+// (SIL Open Font License, see "other licenses").
+import "../assets/fonts/NotoSansMono-Regular.ttf";
+import "../assets/fonts/NotoSansMono-Bold.ttf";
 
 export { Theme }
 
@@ -119,6 +123,7 @@ export component BottomWindow inherits Window {
     callback key(string);
     title: "cc3dsfs - Bottom Screen";
     icon: @image-url("../assets/icon.png");
+    default-font-family: Theme.font;
     preferred-width: 640px;
     preferred-height: 480px;
     background: #000000;
@@ -152,6 +157,7 @@ export component AppWindow inherits Window {
     min-width: 400px;
     min-height: 320px;
     background: #000000;
+    default-font-family: Theme.font;
 
     // --- Capture state, set from Rust
     in property <image> top-image;
@@ -192,8 +198,8 @@ export component AppWindow inherits Window {
     // What the screens are drawn with after tate mode turns the layout (set from Rust).
     in property <int> view-arrangement;
     in property <float> view-offset: 0.5;
-    // Set once arrows, Tab or a controller are used in the menu: from then on,
-    // opening a page or the menu puts the focus on its first item.
+    // Set by Rust once a controller is used. The menu's cursor always shows,
+    // so nothing depends on it any more.
     in-out property <bool> nav-used;
     in-out property <int> crop-index;
     in-out property <bool> game-crops;
@@ -241,11 +247,18 @@ export component AppWindow inherits Window {
 
     // --- UI state
     in-out property <bool> menu-open;
+    // The open settings page ("" while the cursor is in the first column).
     in-out property <string> page: "";
     // With the menu in its own window, this one only shows the game.
     property <bool> show-menu: root.menu-only || (!root.menu-window && (root.menu-open || !root.connected));
     changed show-menu => {
         root.menu-visibility-changed(root.show-menu);
+        // The menu opens on the first column, on its first entry.
+        if (root.show-menu && root.page == "") {
+            root.cat = 0;
+            root.column = 0;
+            root.sel = 0;
+        }
         root.refocus();
     }
     // With the menu in its own window, opening and closing the menu (Esc,
@@ -255,17 +268,33 @@ export component AppWindow inherits Window {
             root.popout-menu(root.menu-open);
         }
     }
+    // `page` is the open category. Set from outside (Rust, the other window),
+    // "" goes back to the first column on its first entry.
     changed page => {
+        if (root.page == "") {
+            root.column = 0;
+            if (!root.keep-cat) {
+                root.cat = 0;
+                root.sel = 0;
+            }
+        } else {
+            let i = root.page-index(root.page);
+            if (i != root.cat) {
+                root.cat = i;
+                root.sel = 0;
+                root.column = 1;
+            } else if (root.column == 0) {
+                root.column = 1;
+            }
+        }
+        root.keep-cat = false;
         root.refocus();
     }
 
-    // The focus goes back to the window (where the shortcuts are), and in
-    // keyboard / controller use on to the first item of what is now shown.
+    // The focus goes back to the window, where the menu's keys and the
+    // shortcuts are handled.
     function refocus() {
         keys.focus();
-        if (root.show-menu && root.nav-used) {
-            root.nav-move(1);
-        }
     }
 
     // Start / HOME on a controller: open the HOME Menu, or close it and
@@ -281,83 +310,40 @@ export component AppWindow inherits Window {
         }
     }
     property <bool> show-home-hint;
-    // The settings panel sits beside the live game (or under it in narrow
-    // windows); in the pop-out menu window it fills the window.
-    property <bool> panel-docked: root.show-menu && !root.menu-only;
-    property <bool> panel-side: root.width >= 760px;
-    property <length> panel-w: panel-side ? min(440px, max(370px, root.width * 0.4)) : root.width;
-    property <length> panel-h: panel-side ? root.height : root.height * 0.58;
-    // Where the game shows beside the panel (the HDR window covers it).
-    out property <bool> hdr-preview: root.panel-docked && root.connected;
-    out property <length> preview-width: root.panel-side ? root.width - root.panel-w : root.width;
-    out property <length> preview-height: root.panel-side ? root.height : root.height - root.panel-h;
+    // The main window's "no game" box: waiting for a board while the menu
+    // is in its own window (else "NO SIGNAL" beside the menu).
+    property <bool> nosig-waiting: !root.game-beside;
 
-    // Settings pages, picked on the rail. With no page picked, the panel
-    // opens on Screens while capturing and on App (the connection) before.
-    out property <[{id: string, label: string, glyph: string}]> rail-pages: [
-        { id: "screens", label: "Screens", glyph: Icons.layout },
-        { id: "picture", label: "Picture", glyph: Icons.video },
-        { id: "3d", label: "3D", glyph: Icons.depth },
-        { id: "window", label: "Window", glyph: Icons.fullscreen },
-        { id: "audio", label: "Audio", glyph: Icons.audio },
-        { id: "profiles", label: "Profiles", glyph: Icons.profiles },
-        { id: "app", label: "App", glyph: Icons.connect },
-    ];
-    property <string> cur-page: root.page == "screens" || root.page == "picture" || root.page == "3d" || root.page == "window"
-        || root.page == "audio" || root.page == "profiles" || root.page == "app"
-        ? root.page : root.connected ? "screens" : "app";
-    function page-title(id: string) -> string {
-        return id == "screens" ? "Screens" : id == "picture" ? "Picture" : id == "3d" ? "3D" : id == "window" ? "Window & speed"
-            : id == "audio" ? "Audio" : id == "profiles" ? "Looks & profiles" : "Connection & app";
-    }
-    // The profile slot picked on the Profiles page. Rust carries it with
-    // the page when the menu moves between windows.
-    in-out property <int> profile-slot: 0;
-
-    // Pictures for the picture buttons (shapes in a 40 x 30 box).
-    property <[ChoiceItem]> layout-items: [
-        { label: "Stacked", filter: -1, art: [{ x: 7, y: 2, w: 26, h: 13, kind: 0 }, { x: 10, y: 17, w: 20, h: 11, kind: 1 }] },
-        { label: "Flipped", filter: -1, art: [{ x: 10, y: 2, w: 20, h: 11, kind: 1 }, { x: 7, y: 15, w: 26, h: 13, kind: 0 }] },
-        { label: "Side by side", filter: -1, art: [{ x: 1, y: 8, w: 22, h: 14, kind: 0 }, { x: 25, y: 10, w: 14, h: 11, kind: 1 }] },
-        { label: "Side, flipped", filter: -1, art: [{ x: 1, y: 10, w: 14, h: 11, kind: 1 }, { x: 17, y: 8, w: 22, h: 14, kind: 0 }] },
-        { label: "Top only", filter: -1, art: [{ x: 7, y: 2, w: 26, h: 13, kind: 0 }, { x: 10, y: 17, w: 20, h: 11, kind: 2 }] },
-        { label: "Bottom only", filter: -1, art: [{ x: 7, y: 2, w: 26, h: 13, kind: 2 }, { x: 10, y: 17, w: 20, h: 11, kind: 1 }] },
-    ];
-    property <[ChoiceItem]> tate-items: [
-        { label: "Off", filter: -1, art: [{ x: 12, y: 4, w: 16, h: 11, kind: 0 }, { x: 14, y: 17, w: 12, h: 9, kind: 1 }] },
-        { label: "Turned right", filter: -1, art: [{ x: 21, y: 7, w: 11, h: 16, kind: 0 }, { x: 10, y: 9, w: 9, h: 12, kind: 1 }] },
-        { label: "Turned left", filter: -1, art: [{ x: 8, y: 7, w: 11, h: 16, kind: 0 }, { x: 21, y: 9, w: 9, h: 12, kind: 1 }] },
-    ];
-    // A screen with a mark on its top edge, at 0, 90, 180 and 270 degrees.
-    property <[ChoiceItem]> rotation-items: [
-        { label: "0°", filter: -1, art: [{ x: 9, y: 9, w: 22, h: 14, kind: 0 }, { x: 16, y: 5, w: 8, h: 2.5, kind: 0 }] },
-        { label: "90°", filter: -1, art: [{ x: 13, y: 4, w: 14, h: 22, kind: 0 }, { x: 29, y: 11, w: 2.5, h: 8, kind: 0 }] },
-        { label: "180°", filter: -1, art: [{ x: 9, y: 7, w: 22, h: 14, kind: 0 }, { x: 16, y: 23, w: 8, h: 2.5, kind: 0 }] },
-        { label: "270°", filter: -1, art: [{ x: 13, y: 4, w: 14, h: 22, kind: 0 }, { x: 8.5, y: 11, w: 2.5, h: 8, kind: 0 }] },
-    ];
-    property <[ChoiceItem]> mode-3d-items: [
-        { label: "Left eye", filter: -1, art: [{ x: 9, y: 6, w: 22, h: 18, kind: 0 }] },
-        { label: "Side by side", filter: -1, art: [{ x: 3, y: 8, w: 16, h: 14, kind: 0 }, { x: 21, y: 8, w: 16, h: 14, kind: 0 }] },
-        { label: "Glasses", filter: -1, art: [{ x: 6, y: 6, w: 18, h: 18, kind: 4, color: #e53935e0 }, { x: 16, y: 6, w: 18, h: 18, kind: 4, color: #26c6dae0 }] },
-        { label: "Rows", filter: -1, art: [
-            { x: 6, y: 6, w: 28, h: 2, kind: 0 }, { x: 6, y: 10, w: 28, h: 2, kind: 0 }, { x: 6, y: 14, w: 28, h: 2, kind: 0 },
-            { x: 6, y: 18, w: 28, h: 2, kind: 0 }, { x: 6, y: 22, w: 28, h: 2, kind: 0 }] },
-    ];
-    property <[ChoiceItem]> anaglyph-items: [
-        { label: "Red/cyan", filter: -1, art: [{ x: 3, y: 6, w: 18, h: 18, kind: 4, color: #e53935 }, { x: 19, y: 6, w: 18, h: 18, kind: 4, color: #26c6da }] },
-        { label: "Grey", filter: -1, art: [{ x: 3, y: 6, w: 18, h: 18, kind: 4, color: #e53935 }, { x: 19, y: 6, w: 18, h: 18, kind: 4, color: #26c6da },
-            { x: 8, y: 11, w: 8, h: 8, kind: 4, color: #9e9e9e }, { x: 24, y: 11, w: 8, h: 8, kind: 4, color: #9e9e9e }] },
-        { label: "Green", filter: -1, art: [{ x: 3, y: 6, w: 18, h: 18, kind: 4, color: #43a047 }, { x: 19, y: 6, w: 18, h: 18, kind: 4, color: #d81b60 }] },
-        { label: "Amber", filter: -1, art: [{ x: 3, y: 6, w: 18, h: 18, kind: 4, color: #ffa000 }, { x: 19, y: 6, w: 18, h: 18, kind: 4, color: #1e66f5 }] },
-        { label: "Colour", filter: -1, art: [{ x: 3, y: 6, w: 18, h: 18, kind: 4, color: #e53935 }, { x: 19, y: 6, w: 18, h: 18, kind: 4, color: #26c6da },
-            { x: 17, y: 12, w: 6, h: 6, kind: 4, color: #ffd23f }] },
-    ];
-    property <[ChoiceItem]> filter-items: [
-        { label: "Off", filter: 0, art: [] },
-        { label: "LCD grid", filter: 1, art: [] },
-        { label: "Fine grid", filter: 2, art: [] },
-        { label: "Scanlines", filter: 3, art: [] },
-    ];
+    // --- Where things go. The menu is a panel beside the game: three
+    // columns when wide, an icon rail for the categories when narrower, one
+    // column at a time docked right, or a bottom sheet on narrow windows.
+    // The menu-only window is all panel.
+    property <int> tier: root.menu-only ? (root.width >= 740px ? 0 : root.width >= 560px ? 1 : 2)
+        : root.width >= 1180px ? 0 : root.width >= 900px ? 1 : root.width >= 640px ? 2 : 3;
+    property <bool> rail: root.tier == 1;
+    property <bool> single: root.tier >= 2;
+    property <bool> floating: !root.menu-only && root.tier <= 1;
+    property <length> c1: root.tier == 0 ? (root.menu-only ? 170px : 200px) : 52px;
+    property <length> c2: root.menu-only ? round((root.width - root.c1 - 2px) * 0.53 / 1px) * 1px : root.tier == 0 ? 330px : 300px;
+    property <length> c3: root.menu-only ? root.width - root.c1 - 2px - root.c2 : root.tier == 0 ? 290px : 270px;
+    property <length> panel-w: root.menu-only ? root.width
+        : root.floating ? root.c1 + root.c2 + root.c3 + 4px
+        : root.tier == 2 ? round(max(320px, min(420px, root.width * 0.48)) / 1px) * 1px : root.width;
+    property <length> panel-h: root.menu-only ? root.height
+        : root.floating ? min(root.height - 32px, 680px)
+        : root.tier == 2 ? root.height : round(root.height * 0.55 / 1px) * 1px;
+    property <length> panel-x: root.floating ? root.width - root.panel-w - 16px : root.tier == 2 && !root.menu-only ? root.width - root.panel-w : 0;
+    property <length> panel-y: root.floating ? 16px : root.tier == 3 ? root.height - root.panel-h : 0;
+    // The menu covers the main window's game area: the game goes beside it.
+    property <bool> game-beside: root.show-menu && !root.menu-only;
+    property <length> game-w: !root.game-beside ? root.width
+        : root.floating ? root.width - root.panel-w - 32px
+        : root.tier == 2 ? root.width - root.panel-w : root.width;
+    property <length> game-h: root.game-beside && root.tier == 3 ? root.height - root.panel-h : root.height;
+    // Where the game shows beside the menu (the HDR window covers it).
+    out property <bool> hdr-preview: root.game-beside && root.connected;
+    out property <length> preview-width: root.game-w;
+    out property <length> preview-height: root.game-h;
 
     callback settings-changed();
     callback connect-device(int);
@@ -366,8 +352,8 @@ export component AppWindow inherits Window {
     callback screenshot();
     // Shows a short message (the Rust toast).
     callback notify(string);
-    // Move the keyboard focus to the next (1) or previous (-1) item. Rust
-    // sends Tab / Shift+Tab, which Slint moves the focus with.
+    // Move the keyboard focus to the next (1) or previous (-1) item by
+    // sending Tab / Shift+Tab. Unused: the menu moves its own cursor.
     callback nav-move(int);
     callback save-profile(int);
     callback load-profile(int);
@@ -395,7 +381,7 @@ export component AppWindow inherits Window {
         root.settings-changed();
     }
 
-    function cycle(value: int, count: int, delta: int) -> int {
+    pure function cycle(value: int, count: int, delta: int) -> int {
         return Math.mod(value + delta + count, count);
     }
 
@@ -463,12 +449,887 @@ export component AppWindow inherits Window {
         false
     }
 
-    function rotation-name(deg: int) -> string {
+    pure function rotation-name(deg: int) -> string {
         return deg == 0 ? "Normal" : (deg + "°");
     }
 
+    // ===== The menu's contents =====
+
+    // First column: the settings pages, then the global actions.
+    property <[OsdCat]> cats: root.kiosk ? [
+        { id: "connection", title: "Connection", icon: "connect" },
+        { id: "layout", title: "Layout", icon: "layout", live: true },
+        { id: "video", title: "Video", icon: "video", live: true },
+        { id: "audio", title: "Audio", icon: "audio" },
+        { id: "3d", title: "3D", icon: "depth", live: true },
+        { id: "profiles", title: "Profiles", icon: "profiles" },
+        { id: "theme", title: "Theme", icon: "theme" },
+        { id: "status", title: "Status", icon: "status" },
+        { id: "presets", title: "Presets", icon: "presets", live: true },
+        { id: "power", title: "Power", icon: "power" },
+    ] : [
+        { id: "connection", title: "Connection", icon: "connect" },
+        { id: "layout", title: "Layout", icon: "layout", live: true },
+        { id: "video", title: "Video", icon: "video", live: true },
+        { id: "audio", title: "Audio", icon: "audio" },
+        { id: "3d", title: "3D", icon: "depth", live: true },
+        { id: "profiles", title: "Profiles", icon: "profiles" },
+        { id: "theme", title: "Theme", icon: "theme" },
+        { id: "status", title: "Status", icon: "status" },
+        { id: "presets", title: "Presets", icon: "presets", live: true },
+    ];
+    property <[OsdAction]> actions: [
+        { id: "quit", text: root.kiosk ? "Power" : "Quit", icon: "power", enabled: true },
+        { id: "screenshot", text: "Screenshot", icon: "camera", shortcut: "F12", enabled: root.connected },
+        { id: "fullscreen", text: "Fullscreen", icon: "fullscreen", shortcut: "F11", enabled: !root.kiosk },
+        { id: "resume", text: root.connected ? "Resume" : "Connect", icon: "play", primary: true, enabled: root.connected || root.devices.length > 0 },
+    ];
+
+    pure function page-index(p: string) -> int {
+        return p == "layout" ? 1 : p == "video" ? 2 : p == "audio" ? 3 : p == "3d" ? 4 : p == "profiles" ? 5
+            : p == "theme" ? 6 : p == "status" ? 7 : p == "presets" ? 8 : p == "power" && root.kiosk ? 9 : 0;
+    }
+
+    // Why a setting can't be changed here (the old menu hid these).
+    property <string> one-output-reason: root.kiosk ? "Not available in kiosk mode (one output)" : "";
+    property <string> hdr-reason: root.hdr-supported ? "" : root.kiosk ? "Not available in kiosk mode" : "Needs Windows, or a Wayland desktop with colour management";
+    property <string> vsync-reason: root.vsync-supported ? "" : root.kiosk ? "Always on in kiosk mode" : "Can't be turned off with this graphics backend";
+    property <string> sbs-reason: root.mode-3d == 1 ? "" : "Only for the Side by side 3D display";
+
+    pure function tog(id: string, label: string, hint: string, on: bool, reason: string, shortcut: string) -> OsdItem {
+        return { kind: Kind.toggle, id: id, label: label, hint: hint, on: on, value: on ? "On" : "Off", reason: reason, shortcut: shortcut };
+    }
+    pure function cho(id: string, label: string, hint: string, options: [string], index: int, visual: string, reason: string, shortcut: string) -> OsdItem {
+        return {
+            kind: Kind.choice,
+            id: id,
+            label: label,
+            hint: hint,
+            options: options,
+            index: index,
+            value: options.length > 0 ? options[index] : "-",
+            visual: visual,
+            reason: reason,
+            shortcut: shortcut,
+        };
+    }
+    pure function sli(id: string, label: string, hint: string, number: float, minimum: float, maximum: float, step: float, suffix: string, reason: string) -> OsdItem {
+        return {
+            kind: Kind.slider,
+            id: id,
+            label: label,
+            hint: hint,
+            number: number,
+            minimum: minimum,
+            maximum: maximum,
+            step: step,
+            suffix: suffix,
+            reason: reason,
+            decimals: step < 0.1 ? 2 : step < 1 ? 1 : 0,
+            value: number.to-fixed(step < 0.1 ? 2 : step < 1 ? 1 : 0) + suffix,
+        };
+    }
+    pure function btn(id: string, label: string, hint: string, text: string, primary: bool, enabled: bool, reason: string) -> OsdItem {
+        return { kind: Kind.button, id: id, label: label, hint: hint, buttons: [{ text: text, primary: primary, enabled: enabled }], reason: reason };
+    }
+    pure function info(kind: int, label: string, hint: string, value: string) -> OsdItem {
+        return { kind: kind, label: label, hint: hint, value: value };
+    }
+
+    // Row `i` of a page, in display order (headings and notices included).
+    pure function entry(p: string, i: int) -> OsdItem {
+        if (p == "connection") {
+            if (i == 0) {
+                return root.btn("board", root.connected ? root.device-name : "Not connected", root.connected ? "Driver: " + root.device-driver : root.status-message,
+                    "Disconnect", false, root.connected || root.connecting, root.connected || root.connecting ? "" : "No board connected");
+            }
+            if (i == 1) {
+                return root.tog("auto", "Connect automatically", "Connect and reconnect when a board is plugged in", root.auto-connect, "", "");
+            }
+            if (i == 2) {
+                return root.info(Kind.head, "Boards found", root.devices.length == 0 ? "None. Check the cable and the driver (see README)."
+                    : root.devices.length > 1 ? "Select one to connect. Open cc3dsfs again to show another board at the same time"
+                    : "Select one to connect", "");
+            }
+            if (i >= 3 && i - 3 < root.devices.length) {
+                let current = root.connected && root.devices[i - 3].name == root.device-name;
+                return {
+                    kind: Kind.list,
+                    id: "device",
+                    row: i - 3,
+                    group: "Boards found",
+                    label: root.devices[i - 3].name,
+                    hint: root.devices[i - 3].detail,
+                    buttons: [{ text: current ? "Connected" : "Connect", primary: !current, enabled: !current }],
+                };
+            }
+        }
+        if (p == "layout") {
+            if (i == 0) {
+                return root.cho("layout", "Screens", "", root.layout-names, root.layout, "layout", "", "Tab");
+            }
+            if (i == 1) {
+                return root.cho("tate", "Tate mode", root.tate == 0
+                    ? "Turns the whole console: for a monitor on its side, or games held sideways (T)"
+                    : "Layout and offset are as seen with your head turned the same way (T)", root.tate-names, root.tate, "tate", "", "T");
+            }
+            if (i == 2) {
+                return root.sli("bottom-scale", "Bottom screen size", "Relative to the top screen", root.bottom-scale, 0.25, 2.0, 0.05, "x", "");
+            }
+            if (i == 3) {
+                return root.sli("screen-offset", "Screen offset", "Where the smaller screen sits", root.screen-offset, 0, 1, 0.05, "", "");
+            }
+            if (i == 4) {
+                return root.sli("separator", "Gap between screens", "", root.separator, 0, 120, 2, " px", "");
+            }
+            if (i == 5) {
+                return root.tog("split", "Split into two windows", "Bottom screen gets its own window (for a second monitor)", root.split-windows, root.one-output-reason, "");
+            }
+            if (i == 6) {
+                return root.tog("fullscreen", "Fullscreen", "F11 or double click", root.fullscreen, root.kiosk ? "Always fullscreen in kiosk mode" : "", "F11");
+            }
+            if (i == 7) {
+                return root.tog("menu-window", "Menu in its own window", "The HOME Menu and settings open in a separate window, and the game keeps the whole main window",
+                    root.menu-window, root.one-output-reason, "");
+            }
+        }
+        if (p == "video") {
+            if (i == 0) {
+                return root.cho("crop", "Crop", root.is-3ds ? "For DS, GBA and Virtual Console games" : "For GBA games", root.crop-names, root.crop-index, "", "", "");
+            }
+            if (i == 1) {
+                return root.tog("game-crops", "Game-specific crops", "Pokémon, Mystery Dungeon…", root.game-crops, "", "");
+            }
+            if (i == 2) {
+                return root.tog("integer-scaling", "Integer scaling", "Sharp pixels, may leave borders", root.integer-scaling, "", "");
+            }
+            if (i == 3) {
+                return root.tog("smoothing", "Smoothing", "Blur when scaling", root.smoothing, "", "");
+            }
+            if (i == 4) {
+                return root.cho("filter", "Screen filter", "Shown when each 3DS pixel is at least 2 screen pixels", FilterStyles.names, root.filter-style, "filter", "", "F");
+            }
+            if (i == 5) {
+                return root.sli("filter-strength", "Filter strength", "", root.filter-strength, 0, 100, 5, "%", "");
+            }
+            if (i == 6) {
+                return root.tog("hdr-output", "HDR output", root.hdr-status, root.hdr-output, root.hdr-reason, "");
+            }
+            if (i == 7) {
+                return root.sli("hdr-brightness", "HDR brightness", "White level; raised further to make up for the filter", root.hdr-brightness, 100, 1000, 25, " nits", root.hdr-reason);
+            }
+            if (i == 8 || i == 9) {
+                let deg = i == 8 ? root.top-rotation : root.bottom-rotation;
+                return root.cho(i == 8 ? "top-rotation" : "bottom-rotation", i == 8 ? "Top screen rotation" : "Bottom screen rotation", "",
+                    [root.rotation-name(0), root.rotation-name(90), root.rotation-name(180), root.rotation-name(270)],
+                    Math.mod(round(deg / 90), 4), "rotation", "", "");
+            }
+            if (i == 10) {
+                return root.cho("bfi", "Black frame insertion", root.bfi-status, root.bfi-names, root.bfi, "bfi", "", "");
+            }
+            if (i == 11) {
+                return root.tog("vsync", "VSync", root.bfi != 0 ? "Kept on while black frame insertion is on" : "Off shows frames sooner (less lag) but can tear",
+                    root.vsync, root.vsync-reason, "");
+            }
+            if (i == 12) {
+                return root.cho("color-correction", "Colour correction", root.color-correction == 1
+                    ? "Softer colours like the GBA's screen, for GBA and Virtual Console games (G)"
+                    : "G while capturing", root.color-correction-names, root.color-correction, "color", "", "G");
+            }
+            if (i == 13) {
+                return root.tog("show-stats", "Stats overlay", "Frame rates, bad transfers and the capture mode over the game (S)", root.show-stats, "", "S");
+            }
+        }
+        if (p == "audio") {
+            if (i == 0) {
+                return root.sli("volume", "Volume", "", root.volume, 0, 200, 5, "%", "");
+            }
+            if (i == 1) {
+                return root.tog("muted", "Mute", "M while capturing", root.muted, "", "M");
+            }
+            if (i == 2) {
+                return root.sli("audio-delay", "Audio delay", "Plays sound later, to match a TV or upscaler that adds video lag", root.audio-delay, 0, 300, 10, " ms", "");
+            }
+            if (i == 3) {
+                return {
+                    kind: Kind.choice,
+                    id: "audio-device",
+                    label: "Output device",
+                    options: root.audio-devices,
+                    index: root.audio-device-index,
+                    value: root.audio-devices.length > 0 ? root.audio-devices[root.audio-device-index] : "Default",
+                };
+            }
+        }
+        if (p == "3d") {
+            if (i == 0) {
+                return root.info(Kind.text, root.can-3d ? "This board supports 3D" : "3D not available", root.can-3d ? "" : root.no-3d-reason, "");
+            }
+            if (i == 1) {
+                return root.tog("enable-3d", "Capture in 3D", "", root.enable-3d, "", "");
+            }
+            if (i == 2) {
+                return root.cho("mode-3d", "3D display", "", root.mode-3d-names, root.mode-3d, "mode3d", "", "D");
+            }
+            if (i == 3) {
+                return root.tog("swap-eyes", "Swap eyes", "", root.swap-eyes, "", "");
+            }
+            if (i == 4) {
+                return root.tog("sbs-half", "Half side by side", "Squeezes both eyes into one normal-width picture. Use it if the VR app or 3D TV shows the picture stretched",
+                    root.sbs-half, root.sbs-reason, "");
+            }
+            if (i == 5) {
+                return root.tog("sbs-bottom", "Bottom screen in each eye", "For VR: puts the bottom screen under the 3D top screen in both eyes. Use with fullscreen",
+                    root.sbs-bottom, root.sbs-reason, "");
+            }
+            if (i == 6) {
+                return {
+                    kind: Kind.text,
+                    label: "Passive 3D displays",
+                    hint: "For polarised-glasses 3D TVs and monitors: each screen row goes to one eye. Use fullscreen. If the depth looks inside out, turn on Swap eyes",
+                    reason: root.mode-3d == 3 ? "" : "Applies to the Row interleaved 3D display",
+                };
+            }
+            if (i == 7) {
+                return root.cho("glasses", "Glasses", (root.swap-eyes ? root.anaglyph-other-lens : root.anaglyph-lens)[root.anaglyph-style] + " lens over the left eye",
+                    root.anaglyph-names, root.anaglyph-style, "anaglyph", root.mode-3d == 2 ? "" : "Only for the 3D glasses display", "");
+            }
+            if (i == 8) {
+                return root.sli("depth-shift", "Depth", "Moves the two eye images apart (further away) or together (closer). 0 is as captured",
+                    root.depth-shift, -10, 10, 1, " px", root.mode-3d != 0 ? "" : "The Left eye display shows no depth");
+            }
+            if (i == 9) {
+                if (root.mode-3d != 0 && !root.enable-3d) {
+                    return root.info(Kind.notice, "3D capture is off", "Turn on \"Capture in 3D\" to see this mode", "");
+                }
+                if (root.mode-3d == 2 && root.enable-3d) {
+                    return root.info(Kind.notice, "Tip", "Turn the console's 3D slider up. D while capturing switches the 3D display", "");
+                }
+            }
+        }
+        if (p == "profiles") {
+            if (i == 0) {
+                return root.info(Kind.head, "Profiles", "", "");
+            }
+            if (i >= 1 && i - 1 < root.profile-exists.length) {
+                return {
+                    kind: Kind.list,
+                    id: "profile",
+                    row: i - 1,
+                    group: "Profiles",
+                    label: "Profile " + i,
+                    hint: root.profile-exists[i - 1] ? "Saved" : "Empty",
+                    shortcut: "" + Math.mod(i, 10),
+                    buttons: [{ text: "Save", enabled: true }, { text: "Load", primary: true, enabled: root.profile-exists[i - 1] }],
+                };
+            }
+            if (i == root.profile-exists.length + 1) {
+                return root.btn("reset", "Reset all settings", "", "Reset", false, true, "");
+            }
+        }
+        if (p == "theme" && i == 0) {
+            return root.cho("theme", "Theme", "", Theme.names, root.theme, "theme", "", "");
+        }
+        if (p == "status") {
+            if (i == 0) {
+                return root.info(Kind.info, "Board", "", root.connected ? root.device-name : "Not connected");
+            }
+            if (i == 1) {
+                return root.info(Kind.info, "Driver", "", root.connected ? root.device-driver : "-");
+            }
+            if (i == 2) {
+                return root.info(Kind.info, "Frame rate", "", root.fps + " fps");
+            }
+            if (i == 3) {
+                return root.info(Kind.info, "3D", "", root.can-3d ? (root.enable-3d ? "On" : "Off") : "Not available");
+            }
+            if (i == 4) {
+                return {
+                    kind: Kind.keys,
+                    label: "Controller",
+                    pairs: [
+                        { k: "D-pad / stick", v: "move" },
+                        { k: "A", v: "select" },
+                        { k: "B", v: "back" },
+                        { k: "Start or HOME", v: "menu" },
+                        { k: "Select", v: "screenshot" },
+                        { k: "LB / RB", v: "layout" },
+                    ],
+                };
+            }
+            if (i == 5) {
+                return {
+                    kind: Kind.keys,
+                    label: "Shortcuts",
+                    pairs: [
+                        { k: "Esc", v: "HOME Menu" },
+                        { k: "F11", v: "fullscreen" },
+                        { k: "F12", v: "screenshot" },
+                        { k: "1-9, 0", v: "load profile" },
+                        { k: "Tab", v: "layout" },
+                        { k: "T", v: "tate" },
+                        { k: "D", v: "3D display" },
+                        { k: "F", v: "filter" },
+                        { k: "G", v: "colour" },
+                        { k: "S", v: "stats" },
+                        { k: "M", v: "mute" },
+                        { k: "right click", v: "menu" },
+                    ],
+                };
+            }
+            if (i == 6) {
+                return root.info(Kind.text, "About", "cc3dsfs Rust edition. Based on cc3dsfs by Lorenzooone (MIT).", "");
+            }
+        }
+        if (p == "presets") {
+            if (i == 0) {
+                return root.info(Kind.head, "Presets", "", "");
+            }
+            if (i >= 1 && i - 1 < root.presets.length) {
+                return {
+                    kind: Kind.list,
+                    id: "preset",
+                    row: i - 1,
+                    group: "Presets",
+                    label: root.presets[i - 1].name,
+                    hint: root.presets[i - 1].detail,
+                    buttons: [{ text: "Apply", primary: true, enabled: true }],
+                };
+            }
+        }
+        if (p == "power") {
+            if (i == 0) {
+                return root.btn("poweroff", "Shut down", "Turn the Raspberry Pi off safely before unplugging it", "Shut down", true, true, "");
+            }
+            if (i == 1) {
+                return root.btn("reboot", "Restart", "", "Restart", false, true, "");
+            }
+            if (i == 2) {
+                return root.btn("exit", "Exit to console", "Stops the kiosk until the next restart", "Exit", false, true, "");
+            }
+        }
+        return { kind: Kind.hidden };
+    }
+
+    // Rows on a page, headings and notices included.
+    pure function entry-count(p: string) -> int {
+        return p == "connection" ? 3 + root.devices.length : p == "layout" ? 8 : p == "video" ? 14 : p == "audio" ? 4 : p == "3d" ? 10
+            : p == "profiles" ? root.profile-exists.length + 2 : p == "theme" ? 1 : p == "status" ? 7 : p == "presets" ? 1 + root.presets.length
+            : p == "power" ? 3 : 0;
+    }
+    // Rows the cursor stops on (not headings, notices or read-only text).
+    pure function stop-count(p: string) -> int {
+        return p == "connection" ? 2 + root.devices.length : p == "layout" ? 8 : p == "video" ? 14 : p == "audio" ? 4 : p == "3d" ? 7
+            : p == "profiles" ? root.profile-exists.length + 1 : p == "theme" ? 1 : p == "presets" ? root.presets.length
+            : p == "power" ? 3 : 0;
+    }
+    // Stop `k` as a row index, and back.
+    pure function stop-entry(p: string, k: int) -> int {
+        return p == "connection" ? (k < 2 ? k : k + 1) : p == "3d" ? (k < 5 ? k + 1 : k + 2) : p == "profiles" || p == "presets" ? k + 1 : k;
+    }
+    pure function entry-stop(p: string, i: int) -> int {
+        return p == "connection" ? (i < 2 ? i : i - 1) : p == "3d" ? (i <= 5 ? i - 1 : i - 2) : p == "profiles" || p == "presets" ? i - 1 : i;
+    }
+
+    // ===== Cursor =====
+
+    // First column entry under the cursor (pages, then actions).
+    property <int> cat;
+    // Which column has the keyboard: 0 categories, 1 settings, 2 editor.
+    property <int> column;
+    // The selected row of the page, counted in cursor stops.
+    property <int> sel;
+    // The editor's highlighted option (theme, buttons).
+    property <int> opt;
+    // Going back to the first column keeps its cursor.
+    property <bool> keep-cat;
+    // Puts the keyboard in the slider editor's number box.
+    property <int> number-request;
+    property <string> number-char;
+
+    property <int> n-root: root.cats.length + root.actions.length;
+    property <bool> on-action: root.cat >= root.cats.length;
+    property <string> cur-page: root.on-action ? "" : root.cats[root.cat].id;
+    property <OsdAction> cur-action: root.actions[root.cat - root.cats.length];
+    property <int> n-stops: root.stop-count(root.cur-page);
+    property <int> k: root.n-stops == 0 ? -1 : min(root.sel, root.n-stops - 1);
+    property <int> cur-entry: root.k < 0 ? -1 : root.stop-entry(root.cur-page, root.k);
+    property <OsdItem> cur-item: root.entry(root.cur-page, root.cur-entry);
+    // The menu can't be closed until a board is connected (except in its own window).
+    property <bool> can-close: root.connected || root.menu-only || root.menu-window;
+    // A refused close: the "connect a board" notice flashes.
+    property <bool> flash;
+    property <bool> blink;
+
+    pure function has-editor(it: OsdItem) -> bool {
+        return (it.kind >= Kind.toggle && it.kind <= Kind.button) || it.kind == Kind.list;
+    }
+    // The button Enter runs first: the main one, else the first that works.
+    pure function default-opt(it: OsdItem) -> int {
+        let n = it.buttons.length;
+        if (n > 0 && it.buttons[0].enabled && it.buttons[0].primary) {
+            return 0;
+        }
+        if (n > 1 && it.buttons[1].enabled && it.buttons[1].primary) {
+            return 1;
+        }
+        if (n > 1 && !it.buttons[0].enabled && it.buttons[1].enabled) {
+            return 1;
+        }
+        return 0;
+    }
+
+    // --- Changing settings. Each change calls changed() like the old rows did.
+
+    pure function toggle-on(id: string) -> bool {
+        return id == "auto" ? root.auto-connect : id == "split" ? root.split-windows : id == "fullscreen" ? root.fullscreen
+            : id == "menu-window" ? root.menu-window : id == "game-crops" ? root.game-crops : id == "integer-scaling" ? root.integer-scaling
+            : id == "smoothing" ? root.smoothing : id == "hdr-output" ? root.hdr-output : id == "vsync" ? root.vsync
+            : id == "show-stats" ? root.show-stats : id == "muted" ? root.muted : id == "enable-3d" ? root.enable-3d
+            : id == "swap-eyes" ? root.swap-eyes : id == "sbs-half" ? root.sbs-half : id == "sbs-bottom" ? root.sbs-bottom : false;
+    }
+    function set-toggle(id: string, on: bool) {
+        if (root.toggle-on(id) == on) {
+            return;
+        }
+        if (id == "fullscreen") {
+            // Two-way, so the switch keeps following F11 and double clicks.
+            root.fullscreen = on;
+            root.toggle-fullscreen();
+            return;
+        }
+        if (id == "auto") {
+            root.auto-connect = on;
+        } else if (id == "split") {
+            root.split-windows = on;
+        } else if (id == "menu-window") {
+            root.menu-window = on;
+        } else if (id == "game-crops") {
+            root.game-crops = on;
+            root.crop-index = 0;
+        } else if (id == "integer-scaling") {
+            root.integer-scaling = on;
+        } else if (id == "smoothing") {
+            root.smoothing = on;
+        } else if (id == "hdr-output") {
+            root.hdr-output = on;
+        } else if (id == "vsync") {
+            root.vsync = on;
+        } else if (id == "show-stats") {
+            root.show-stats = on;
+        } else if (id == "muted") {
+            root.muted = on;
+        } else if (id == "enable-3d") {
+            root.enable-3d = on;
+        } else if (id == "swap-eyes") {
+            root.swap-eyes = on;
+        } else if (id == "sbs-half") {
+            root.sbs-half = on;
+        } else if (id == "sbs-bottom") {
+            root.sbs-bottom = on;
+        }
+        root.changed();
+    }
+
+    pure function choice-count(id: string) -> int {
+        return id == "layout" ? 6 : id == "tate" ? root.tate-names.length : id == "crop" ? root.crop-names.length : id == "filter" ? 4
+            : id == "bfi" ? root.bfi-names.length : id == "color-correction" ? root.color-correction-names.length
+            : id == "audio-device" ? root.audio-devices.length : id == "mode-3d" ? root.mode-3d-names.length
+            : id == "glasses" ? root.anaglyph-names.length : id == "theme" ? Theme.names.length : 4;
+    }
+    function set-choice(id: string, i: int) {
+        if (id == "layout") {
+            root.layout = i;
+        } else if (id == "tate") {
+            root.tate = i;
+        } else if (id == "crop") {
+            root.crop-index = i;
+        } else if (id == "filter") {
+            root.filter-style = i;
+        } else if (id == "top-rotation") {
+            root.top-rotation = i * 90;
+        } else if (id == "bottom-rotation") {
+            root.bottom-rotation = i * 90;
+        } else if (id == "bfi") {
+            root.bfi = i;
+        } else if (id == "color-correction") {
+            root.color-correction = i;
+        } else if (id == "audio-device") {
+            root.audio-device-index = i;
+        } else if (id == "mode-3d") {
+            root.mode-3d = i;
+        } else if (id == "glasses") {
+            root.anaglyph-style = i;
+        } else if (id == "theme") {
+            root.theme = i;
+        }
+        root.changed();
+    }
+    // One step, wrapping; rotations turn by 90°.
+    function step-choice(it: OsdItem, d: int) {
+        if (it.id == "top-rotation") {
+            root.top-rotation = Math.mod(root.top-rotation + (d > 0 ? 90 : 270), 360);
+            root.changed();
+        } else if (it.id == "bottom-rotation") {
+            root.bottom-rotation = Math.mod(root.bottom-rotation + (d > 0 ? 90 : 270), 360);
+            root.changed();
+        } else if (it.id == "crop") {
+            root.set-choice(it.id, root.cycle(root.crop-index, root.crop-names.length, d));
+        } else if (it.id == "audio-device") {
+            root.set-choice(it.id, root.cycle(root.audio-device-index, root.audio-devices.length, d));
+        } else {
+            root.set-choice(it.id, root.cycle(it.index, root.choice-count(it.id), d));
+        }
+    }
+
+    function set-number(id: string, v: float) {
+        if (id == "bottom-scale") {
+            root.bottom-scale = v;
+        } else if (id == "screen-offset") {
+            root.screen-offset = v;
+        } else if (id == "separator") {
+            root.separator = v;
+        } else if (id == "filter-strength") {
+            root.filter-strength = v;
+        } else if (id == "hdr-brightness") {
+            root.hdr-brightness = v;
+        } else if (id == "volume") {
+            root.volume = v;
+        } else if (id == "audio-delay") {
+            root.audio-delay = v;
+        } else if (id == "depth-shift") {
+            root.depth-shift = v;
+        }
+        root.changed();
+    }
+    // One step up or down, clamped (like the old slider rows).
+    function nudge(it: OsdItem, steps: int) {
+        let v = max(it.minimum, min(it.maximum, round(it.number / it.step + steps) * it.step));
+        if (v != it.number) {
+            root.set-number(it.id, v);
+        }
+    }
+    // A typed or clicked value: clamped and snapped to the step.
+    function snap-set(it: OsdItem, raw: float) {
+        let v = max(it.minimum, min(it.maximum, round(raw / it.step) * it.step));
+        if (v != it.number) {
+            root.set-number(it.id, v);
+        }
+    }
+    function change(it: OsdItem, d: int) {
+        if (it.kind == Kind.toggle) {
+            root.set-toggle(it.id, d > 0);
+        } else if (it.kind == Kind.choice) {
+            root.step-choice(it, d);
+        } else if (it.kind == Kind.slider) {
+            root.nudge(it, d);
+        }
+    }
+
+    function run-button(it: OsdItem, b: int) {
+        if (b < 0 || b >= it.buttons.length || !it.buttons[b].enabled) {
+            return;
+        }
+        if (it.id == "board") {
+            root.disconnect();
+        } else if (it.id == "device") {
+            root.connect-device(it.row);
+        } else if (it.id == "profile") {
+            if (b == 0) {
+                root.save-profile(it.row);
+            } else {
+                root.load-profile(it.row);
+            }
+        } else if (it.id == "reset") {
+            root.reset-settings();
+        } else if (it.id == "preset") {
+            root.apply-preset(it.row);
+        } else if (it.id == "poweroff" || it.id == "reboot") {
+            root.power(it.id);
+        } else if (it.id == "exit") {
+            root.quit();
+        }
+    }
+
+    function run-action(a: OsdAction) {
+        if (!a.enabled) {
+            return;
+        }
+        if (a.id == "quit") {
+            if (root.kiosk) {
+                root.open-page("power");
+            } else {
+                root.quit();
+            }
+        } else if (a.id == "screenshot") {
+            root.screenshot();
+        } else if (a.id == "fullscreen") {
+            root.toggle-fullscreen();
+        } else if (a.id == "resume") {
+            if (root.connected) {
+                root.menu-open = false;
+            } else {
+                root.connect-device(0);
+            }
+        }
+    }
+
+    // --- Moving around
+
+    function open-page(id: string) {
+        let i = root.page-index(id);
+        if (i != root.cat) {
+            root.cat = i;
+            root.sel = 0;
+        }
+        root.column = 1;
+        root.page = id;
+    }
+    // Back to the first column, its cursor where it was.
+    function go-root() {
+        root.column = 0;
+        if (root.page != "") {
+            root.keep-cat = true;
+            root.page = "";
+        }
+    }
+    function open-editor() {
+        root.column = 2;
+        root.opt = root.cur-item.visual == "theme" ? root.theme : root.default-opt(root.cur-item);
+    }
+    // The page under the cursor gets the keyboard (a click in its columns).
+    function take-page() {
+        if (root.page != root.cur-page && !root.on-action) {
+            root.page = root.cur-page;
+        }
+    }
+
+    // Up / Down (and Tab / Shift+Tab).
+    function move(d: int) {
+        if (root.column == 0) {
+            root.cat = root.cycle(root.cat, root.n-root, d);
+            root.sel = 0;
+            return;
+        }
+        if (root.column == 1) {
+            if (root.n-stops == 0) {
+                page-scroll.scroll-by(d * 60px);
+            } else {
+                root.sel = root.cycle(root.k, root.n-stops, d);
+            }
+            return;
+        }
+        let it = root.cur-item;
+        if (it.visual == "theme") {
+            // Moving doesn't apply a theme; Enter does.
+            root.opt = root.cycle(root.opt, Theme.names.length, d);
+            return;
+        }
+        if (it.kind == Kind.toggle || it.kind == Kind.choice || it.kind == Kind.slider) {
+            if (it.reason != "") {
+                return;
+            }
+            if (it.kind == Kind.slider) {
+                root.nudge(it, -d);
+            } else if (it.kind == Kind.choice) {
+                root.step-choice(it, d);
+            } else {
+                root.set-toggle(it.id, d > 0);
+            }
+            return;
+        }
+        root.opt = max(0, min(it.buttons.length - 1, root.opt + d));
+    }
+    // Left / Right: change a value, else move between columns.
+    function horiz(d: int) {
+        if (root.column == 0) {
+            if (d > 0 && !root.on-action) {
+                root.open-page(root.cur-page);
+            }
+            return;
+        }
+        let it = root.cur-item;
+        if (root.n-stops > 0 && Osd.steps(it) && it.reason == "") {
+            root.change(it, d);
+            return;
+        }
+        if (root.column == 1) {
+            if (d < 0) {
+                root.go-root();
+            } else if (root.n-stops > 0 && root.has-editor(it)) {
+                root.open-editor();
+            }
+        } else if (d < 0) {
+            root.column = 1;
+        }
+    }
+    // Enter / A.
+    function activate() {
+        if (root.column == 0) {
+            if (root.on-action) {
+                root.run-action(root.cur-action);
+            } else {
+                root.open-page(root.cur-page);
+            }
+            return;
+        }
+        if (root.n-stops == 0) {
+            return;
+        }
+        let it = root.cur-item;
+        if (root.column == 1) {
+            if (it.kind == Kind.list && it.buttons.length == 1) {
+                root.run-button(it, 0);
+            } else if (it.kind == Kind.toggle) {
+                if (it.reason == "") {
+                    root.set-toggle(it.id, !it.on);
+                }
+            } else if (it.kind == Kind.button) {
+                root.run-button(it, 0);
+            } else if (root.has-editor(it)) {
+                root.open-editor();
+            }
+            return;
+        }
+        if (it.kind == Kind.slider) {
+            if (it.reason == "") {
+                root.number-char = "";
+                root.number-request += 1;
+            }
+        } else if (it.visual == "theme") {
+            if (it.reason == "") {
+                root.set-choice("theme", root.opt);
+            }
+            root.column = 1;
+        } else if (it.kind == Kind.choice || it.kind == Kind.toggle) {
+            root.column = 1;
+        } else {
+            root.run-button(it, root.opt);
+        }
+    }
+    // Esc / B: back to the first column, then close the menu.
+    function back() {
+        if (root.column > 0 || root.page != "") {
+            root.go-root();
+        } else if (root.can-close) {
+            root.menu-open = !root.menu-open;
+        } else {
+            root.flash = true;
+        }
+    }
+    function close-menu() {
+        root.go-root();
+        root.menu-open = false;
+    }
+    function key-action(key: string) {
+        root.refocus();
+        if (key == "up") {
+            root.move(-1);
+        } else if (key == "down") {
+            root.move(1);
+        } else if (key == "left") {
+            root.horiz(-1);
+        } else if (key == "right") {
+            root.horiz(1);
+        } else if (key == "enter") {
+            root.activate();
+        } else if (key == "escape") {
+            root.back();
+        }
+    }
+
+    // --- Clicks
+    function click-cat(i: int) {
+        root.refocus();
+        if (i >= root.cats.length) {
+            root.go-root();
+            root.cat = i;
+            root.run-action(root.actions[i - root.cats.length]);
+        } else {
+            root.open-page(root.cats[i].id);
+        }
+    }
+    function click-row(i: int) {
+        root.refocus();
+        root.sel = root.entry-stop(root.cur-page, i);
+        root.column = 1;
+        root.take-page();
+    }
+    function click-editor() {
+        root.refocus();
+        root.column = 2;
+        root.take-page();
+    }
+
+    // --- Footer legends
+    pure function lg(keys: int, label: string, key: string) -> OsdLegend {
+        return { keys: keys, label: label, key: key };
+    }
+    // Settings column: what Left / Right and Enter do on the selected row.
+    pure function legend-side() -> OsdLegend {
+        let it = root.cur-item;
+        if (root.n-stops > 0 && Osd.steps(it) && it.reason == "") {
+            return root.lg(2, "Change", "right");
+        }
+        if (root.n-stops > 0 && root.has-editor(it)) {
+            return root.lg(3, "Open", "right");
+        }
+        return root.lg(0, "", "");
+    }
+    pure function legend-enter() -> OsdLegend {
+        let it = root.cur-item;
+        if (root.n-stops == 0) {
+            return root.lg(0, "", "");
+        }
+        if (it.kind == Kind.toggle) {
+            return it.reason == "" ? root.lg(5, "Toggle", "enter") : root.lg(0, "", "");
+        }
+        if (it.kind == Kind.choice || it.kind == Kind.slider) {
+            return root.lg(5, it.kind == Kind.slider ? "Adjust" : "List", "enter");
+        }
+        if (it.kind == Kind.button) {
+            return it.reason == "" ? root.lg(5, it.buttons[0].text, "enter") : root.lg(0, "", "");
+        }
+        if (it.kind == Kind.list) {
+            return it.buttons.length != 1 ? root.lg(5, "Choose", "enter") : it.buttons[0].enabled ? root.lg(5, it.buttons[0].text, "enter") : root.lg(0, "", "");
+        }
+        return root.lg(0, "", "");
+    }
+    property <OsdLegend> lg-side: root.legend-side();
+    property <OsdLegend> lg-enter: root.legend-enter();
+    property <OsdLegend> lg-select: root.lg(1, "Select", "down");
+    property <OsdLegend> lg-back: root.lg(6, "Back", "escape");
+    property <[OsdLegend]> legends: root.column == 0
+        ? (root.can-close ? [root.lg-select, root.lg(root.on-action ? 5 : 4, root.on-action ? "Run" : "Open", "enter"), root.lg(6, "Close", "escape")]
+            : [root.lg-select, root.lg(root.on-action ? 5 : 4, root.on-action ? "Run" : "Open", "enter")])
+        : root.column == 1
+        ? (root.n-stops == 0 ? [root.lg(1, "Scroll", "down"), root.lg-back]
+            : root.lg-side.keys != 0 && root.lg-enter.keys != 0 ? [root.lg-select, root.lg-side, root.lg-enter, root.lg-back]
+            : root.lg-side.keys != 0 ? [root.lg-select, root.lg-side, root.lg-back]
+            : root.lg-enter.keys != 0 ? [root.lg-select, root.lg-enter, root.lg-back]
+            : [root.lg-select, root.lg-back])
+        : root.cur-item.kind == Kind.slider ? [root.lg(2, "Adjust", "right"), root.lg(7, "Type value", "enter"), root.lg-back]
+        : root.cur-item.visual == "theme" ? [root.lg-select, root.lg(5, "Apply", "enter"), root.lg-back]
+        : root.cur-item.kind == Kind.choice || root.cur-item.kind == Kind.toggle ? [root.lg(1, "Pick (live)", "down"), root.lg(5, "Done", "enter"), root.lg-back]
+        : [root.lg-select, root.lg(5, "Run", "enter"), root.lg-back];
+
+    // What the global actions do, for their card.
+    property <string> action-text: root.cur-action.id == "quit" ? (root.kiosk ? "Open the Power page: shut down, restart, or exit to the console." : "Quit cc3dsfs.")
+        : root.cur-action.id == "screenshot" ? (root.connected ? "Save the current frame to Pictures/cc3dsfs." : "Needs a connected board.")
+        : root.cur-action.id == "fullscreen" ? (root.kiosk ? "Always fullscreen in kiosk mode." : root.fullscreen ? "Currently fullscreen. Switch to a window." : "Currently windowed. Fill the screen (or double click the game).")
+        : root.connected ? "Close the menu and go back to the game."
+        : root.devices.length > 0 ? "Connect to " + root.devices[0].name + "."
+        : "No boards found. Check the cable and the driver.";
+
+    property <string> status-text: root.connected
+        ? root.device-name.to-uppercase() + " · " + root.fps + " FPS · " + (root.can-3d && root.enable-3d ? "3D" : "2D")
+        : root.connecting ? "CONNECTING…"
+        : "NO SIGNAL · " + (root.devices.length == 0 ? "NO BOARDS FOUND" : root.devices.length + (root.devices.length == 1 ? " BOARD FOUND" : " BOARDS FOUND"));
+
     init => {
         Theme.index = root.theme;
+        // AboutSlint's logo and text, for the dark panel.
+        Palette.color-scheme = ColorScheme.dark;
     }
 
     forward-focus: keys;
@@ -477,30 +1338,43 @@ export component AppWindow inherits Window {
         // The focus only lands here on purpose (refocus), never by tabbing.
         focus-on-tab-navigation: false;
         key-pressed(e) => {
-            if (root.show-menu) {
-                if (e.text == Key.UpArrow || e.text == Key.LeftArrow) {
-                    root.nav-used = true;
-                    root.nav-move(-1);
-                    return accept;
-                }
-                if (e.text == Key.DownArrow || e.text == Key.RightArrow) {
-                    root.nav-used = true;
-                    root.nav-move(1);
-                    return accept;
-                }
-                if (e.text == Key.Tab || e.text == Key.Backtab) {
-                    root.nav-used = true;
-                }
-            }
-            // Esc (B on a controller) closes the settings and goes back to the game.
-            if (e.text == Key.Escape) {
-                if (root.connected || root.menu-only || root.menu-window) {
-                    root.menu-open = !root.menu-open;
-                }
-                return accept;
-            }
             if (e.text == Key.F11 || (e.text == Key.Return && e.modifiers.alt)) {
                 root.toggle-fullscreen();
+                return accept;
+            }
+            if (root.show-menu && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta) {
+                if (e.text == Key.UpArrow || e.text == Key.Backtab) {
+                    root.move(-1);
+                    return accept;
+                }
+                if (e.text == Key.DownArrow || e.text == Key.Tab) {
+                    root.move(1);
+                    return accept;
+                }
+                if (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                    root.horiz(e.text == Key.LeftArrow ? -1 : 1);
+                    return accept;
+                }
+                if (e.text == Key.Return || e.text == " ") {
+                    root.activate();
+                    return accept;
+                }
+                // Typing a number in the slider editor goes to its number box.
+                if (root.column == 2 && root.cur-item.kind == Kind.slider && root.cur-item.reason == ""
+                        && (e.text == "-" || e.text == "." || (e.text.is-float() && e.text.character-count == 1))) {
+                    root.number-char = e.text;
+                    root.number-request += 1;
+                    return accept;
+                }
+            }
+            if (e.text == Key.Escape) {
+                if (root.show-menu) {
+                    root.back();
+                } else if (root.page != "") {
+                    root.page = "";
+                } else if (root.can-close) {
+                    root.menu-open = !root.menu-open;
+                }
                 return accept;
             }
             if (root.hotkey(e.text)) {
@@ -513,8 +1387,8 @@ export component AppWindow inherits Window {
             visible: !root.menu-only;
             x: 0;
             y: 0;
-            width: root.panel-docked && root.panel-side ? root.width - root.panel-w : root.width;
-            height: root.panel-docked && !root.panel-side ? root.height - root.panel-h : root.height;
+            width: root.game-w;
+            height: root.game-h;
             animate width, height { duration: 180ms; easing: ease-out; }
             top-image: root.top-image;
             bottom-image: root.bottom-image;
@@ -538,14 +1412,15 @@ export component AppWindow inherits Window {
             y: 12px;
             width: stats-text.preferred-width + 20px;
             height: stats-text.preferred-height + 12px;
-            border-radius: 6px;
-            background: #000000b0;
+            background: #06080ae6;
+            border-width: 1px;
+            border-color: Theme.line;
             stats-text := Text {
                 x: 10px;
                 y: 6px;
                 text: root.stats;
                 color: #ffffff;
-                font-size: 13px;
+                font-size: 12px;
             }
         }
 
@@ -554,22 +1429,61 @@ export component AppWindow inherits Window {
             background: #000000;
         }
 
-        // The game window, with the menu in its own window, before a board connects.
-        if root.menu-window && !root.menu-only && !root.connected: VerticalLayout {
-            alignment: center;
-            spacing: 8px;
-            Text {
-                horizontal-alignment: center;
-                text: root.connecting ? "Connecting to your capture board…" : "Waiting for a capture board";
-                color: #ffffff;
-                font-size: 22px;
-                font-weight: 700;
-            }
-            Text {
-                horizontal-alignment: center;
-                text: (root.status-message != "" ? root.status-message + "\n" : "") + "Esc or right click opens the HOME Menu";
-                color: #ffffffaa;
-                font-size: Theme.font-body;
+        // No game: "NO SIGNAL" where it would be. In the main window with the
+        // menu in its own window, it says how to open the menu.
+        if (root.game-beside || (root.menu-window && !root.menu-only)) && !root.connected: Rectangle {
+            x: (root.game-w - self.width) / 2;
+            y: (root.game-h - self.height) / 2;
+            width: min(root.game-w - 24px, root.nosig-waiting ? 440px : 320px);
+            height: ns.preferred-height;
+            background: #000000;
+            border-width: 1px;
+            border-color: #ffffff40;
+            ns := VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 14px;
+                padding-bottom: 12px;
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Rectangle {
+                        width: 10px;
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            background: Theme.warn;
+                            visible: root.blink;
+                        }
+                    }
+                    Text {
+                        text: root.nosig-waiting ? (root.connecting ? "Connecting to your capture board…" : "Waiting for a capture board") : "NO SIGNAL";
+                        color: #ffffff;
+                        font-size: root.nosig-waiting ? 15px : 22px;
+                        font-weight: root.nosig-waiting ? 600 : 700;
+                        letter-spacing: root.nosig-waiting ? 0.6px : 4.8px;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    horizontal-alignment: center;
+                    text: root.nosig-waiting ? "Esc or right click opens the HOME Menu"
+                        : root.connecting ? "CONNECTING…" : root.devices.length > 0 ? "PICK A BOARD IN THE MENU" : "WAITING FOR A CAPTURE BOARD";
+                    color: Theme.dim;
+                    font-size: Theme.font-small;
+                    letter-spacing: root.nosig-waiting ? 0.4px : 1.3px;
+                    wrap: word-wrap;
+                    width: parent.width - 44px;
+                }
+                if root.status-message != "" && !root.connecting: Text {
+                    horizontal-alignment: center;
+                    text: root.status-message;
+                    color: Theme.fg2;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                    width: parent.width - 44px;
+                }
             }
         }
 
@@ -581,11 +1495,26 @@ export component AppWindow inherits Window {
                     root.menu-open = true;
                 }
             }
-            double-clicked => { root.toggle-fullscreen(); }
+            double-clicked => {
+                root.toggle-fullscreen();
+            }
             moved => {
                 root.show-home-hint = true;
                 hint-timer.running = false;
                 hint-timer.running = true;
+            }
+        }
+
+        // Clicking beside the menu leaves the page, like the old backdrop.
+        if root.game-beside: TouchArea {
+            x: 0;
+            y: 0;
+            width: root.game-w;
+            height: root.game-h;
+            clicked => {
+                if (root.page != "" || root.column > 0) {
+                    root.go-root();
+                }
             }
         }
 
@@ -597,937 +1526,678 @@ export component AppWindow inherits Window {
                 self.running = false;
             }
         }
+        Timer {
+            interval: 600ms;
+            running: !root.connected && (root.game-beside || root.menu-window || root.menu-only);
+            triggered => {
+                root.blink = !root.blink;
+            }
+        }
+        Timer {
+            interval: 450ms;
+            running: root.flash;
+            triggered => {
+                root.flash = false;
+            }
+        }
 
-        // HOME button pill that appears while the mouse moves over the capture.
+        // "MENU" pill that appears while the mouse moves over the capture.
         if !root.show-menu: Rectangle {
-            x: (parent.width - self.width) / 2;
+            x: parent.width - self.width - 16px;
             y: parent.height - self.height - 16px;
-            width: home-pill.preferred-width;
-            height: 36px;
+            width: pill.preferred-width;
+            height: 30px;
             opacity: root.show-home-hint ? 1 : 0;
             animate opacity { duration: 200ms; }
-            home-pill := GButton {
-                height: 36px;
-                text: "HOME";
-                icon: Icons.home;
-                nav-enabled: false;
-                clicked => { root.menu-open = true; }
-            }
-        }
-
-        // Before a board connects, the game's side of the window says so.
-        if root.panel-docked && !root.connected: Rectangle {
-            x: 0;
-            y: 0;
-            width: root.preview-width;
-            height: root.preview-height;
-            background: #0d0e11;
-            VerticalLayout {
-                alignment: center;
-                padding: 24px;
+            background: #06080ac7;
+            border-width: 1px;
+            border-color: pill-touch.has-hover ? Theme.accent-hi : Theme.line;
+            pill := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
                 spacing: 8px;
-                Text {
-                    horizontal-alignment: center;
-                    text: root.connecting ? "Connecting to your capture board…" : "Waiting for a capture board";
-                    color: #ffffff;
-                    font-size: 22px;
-                    font-weight: 700;
-                    wrap: word-wrap;
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        background: Theme.accent;
+                    }
                 }
                 Text {
-                    horizontal-alignment: center;
-                    text: root.status-message != "" ? root.status-message : "Plug in a Loopy 3DS or DS capture board. It connects automatically.";
-                    color: #ffffffaa;
-                    font-size: 14px;
-                    wrap: word-wrap;
+                    text: "MENU";
+                    color: Theme.fg;
+                    font-size: Theme.font-small;
+                    letter-spacing: 1.5px;
+                    vertical-alignment: center;
+                }
+                Kbd {
+                    y: (parent.height - self.height) / 2;
+                    text: "ESC";
+                }
+            }
+            pill-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.menu-open = true;
                 }
             }
         }
 
-        // The settings panel: docked beside (or under) the live game, or the
-        // whole pop-out menu window. Pages are picked on the rail.
-        if root.show-menu: panel := Rectangle {
-            x: root.menu-only || !root.panel-side ? 0 : root.width - root.panel-w;
-            y: root.menu-only || root.panel-side ? 0 : root.height - root.panel-h;
-            width: root.menu-only ? root.width : root.panel-w;
-            height: root.menu-only ? root.height : root.panel-h;
-            background: G.panel;
-            opacity: 0;
-            init => { self.opacity = 1; }
-            animate opacity { duration: 140ms; }
-            // Swallow clicks so they don't reach the game underneath.
+        // ===== The menu panel =====
+        panel := Rectangle {
+            visible: root.show-menu;
+            x: root.panel-x;
+            y: root.panel-y;
+            width: root.panel-w;
+            height: root.panel-h;
+            background: root.menu-only ? Theme.panel-solid : root.floating ? Theme.panel : #090b0ef5;
+            border-width: root.menu-only ? 0 : 1px;
+            border-color: Theme.line;
+            // Swallow clicks on empty parts of the panel.
             TouchArea { }
 
-            property <bool> rail-side: root.menu-only || root.panel-side;
-            property <length> rail-size: self.rail-side ? 64px : 50px;
+            // Scroll the page and the editor back to the top on another page or row.
+            property <string> shown-page: root.cur-page;
+            changed shown-page => {
+                page-scroll.to-top();
+                editor-scroll.to-top();
+            }
+            property <string> shown-row: root.cur-page + "/" + root.cur-entry;
+            changed shown-row => {
+                editor-scroll.to-top();
+            }
 
-            column := Rectangle {
-                x: 0;
-                y: panel.rail-side ? 0 : panel.rail-size;
-                width: panel.rail-side ? parent.width - panel.rail-size : parent.width;
-                height: panel.rail-side ? parent.height : parent.height - panel.rail-size;
-                border-width: 0;
+            VerticalLayout {
+                padding: root.menu-only ? 0 : 1px;
 
-                // Header: page title, what's connected, the clock.
-                header := Rectangle {
-                    y: 0;
-                    height: 52px;
+                // Header: brand, connection, clock, close.
+                Rectangle {
+                    height: 40px;
                     HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 14px;
-                        spacing: 10px;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 2px;
-                            horizontal-stretch: 1;
-                            Text {
-                                text: root.page-title(root.cur-page);
-                                color: G.text;
-                                font-size: 16px;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 7px;
-                                        height: 7px;
-                                        border-radius: 4px;
-                                        background: root.connected ? #46c35a : root.connecting ? #f0b429 : #6b717c;
-                                    }
+                        padding-left: 12px;
+                        padding-right: 8px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            horizontal-stretch: 0;
+                            spacing: 10px;
+                            Rectangle {
+                                width: 8px;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    background: Theme.accent;
                                 }
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: root.connected ? root.device-name + "  ·  " + root.fps + " fps" : root.connecting ? "Connecting…" : "No capture board";
-                                    color: G.dim;
-                                    font-size: 11.5px;
-                                    overflow: elide;
+                            }
+                            Text {
+                                text: "CC3DSFS";
+                                color: Theme.fg;
+                                font-size: Theme.font-nav;
+                                font-weight: 700;
+                                letter-spacing: 1.9px;
+                                vertical-alignment: center;
+                            }
+                            if root.tier == 0: Text {
+                                text: "MENU";
+                                color: Theme.dim;
+                                font-size: Theme.font-nav;
+                                letter-spacing: 1.9px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 8px;
+                            Rectangle {
+                                width: 8px;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    background: root.connected ? Theme.good : Theme.warn;
+                                    drop-shadow-blur: 6px;
+                                    drop-shadow-color: root.connected ? Theme.good : Theme.warn;
+                                    visible: root.connected || root.blink;
+                                }
+                            }
+                            Text {
+                                text: root.status-text;
+                                color: root.connected ? Theme.fg2 : root.flash ? #ffffff : Theme.warn;
+                                font-size: Theme.font-small;
+                                letter-spacing: 0.9px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            if root.kiosk: Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: kiosk-tag.preferred-width + 12px;
+                                height: 14px;
+                                border-width: 1px;
+                                border-color: Theme.fg2;
+                                kiosk-tag := Text {
+                                    text: "KIOSK";
+                                    color: Theme.fg2;
+                                    font-size: 9.5px;
+                                    letter-spacing: 1.3px;
                                 }
                             }
                         }
                         Text {
+                            horizontal-stretch: 0;
                             text: root.clock;
-                            color: G.dim;
-                            font-size: 13px;
+                            color: Theme.fg;
+                            font-size: Theme.font-nav;
                             font-weight: 700;
+                            letter-spacing: 0.7px;
                             vertical-alignment: center;
+                        }
+                        if root.connected && !root.menu-only: Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 24px;
+                            height: 24px;
+                            border-width: 1px;
+                            border-color: close-touch.has-hover ? Theme.accent-hi : Theme.line;
+                            OsdIcon {
+                                name: "close";
+                                size: 12px;
+                                tint: Theme.fg2;
+                            }
+                            close-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.refocus();
+                                    root.close-menu();
+                                }
+                            }
                         }
                     }
                     Rectangle {
                         y: parent.height - 1px;
                         height: 1px;
-                        background: G.line;
+                        background: Theme.line;
                     }
                 }
 
-                // Keep the focused setting in view while moving with the keyboard or a controller.
-                property <int> nav-serial: Nav.serial;
-                changed nav-serial => {
-                    let top = Nav.focus-y - flick.absolute-position.y;
-                    if (top < 0) {
-                        flick.content-y = min(0, flick.content-y - top + 8px);
-                    } else if (top + Nav.focus-h > flick.height) {
-                        flick.content-y = max(flick.height - flick.content-height, flick.content-y - (top + Nav.focus-h - flick.height) - 8px);
+                // Breadcrumb, when one column shows at a time.
+                if root.single: Rectangle {
+                    height: 30px;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        if root.column > 0: Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 24px;
+                            height: 20px;
+                            border-width: 1px;
+                            border-color: back-touch.has-hover ? Theme.accent-hi : Theme.line;
+                            Glyph {
+                                name: "chev-l";
+                                tint: Theme.fg;
+                            }
+                            back-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.key-action("escape");
+                                }
+                            }
+                        }
+                        if root.column > 0: Rectangle {
+                            width: 4px;
+                        }
+                        Text {
+                            text: "MENU";
+                            color: root.column == 0 ? Theme.fg : crumb0.has-hover ? Theme.fg2 : Theme.dim;
+                            font-size: Theme.font-small;
+                            letter-spacing: 1.1px;
+                            vertical-alignment: center;
+                            crumb0 := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.refocus();
+                                    root.go-root();
+                                }
+                            }
+                        }
+                        if root.column >= 1 && !root.on-action: Text {
+                            text: "/";
+                            color: Theme.dimmer;
+                            font-size: Theme.font-small;
+                            vertical-alignment: center;
+                        }
+                        if root.column >= 1 && !root.on-action: Text {
+                            text: root.cats[root.cat].title.to-uppercase();
+                            color: root.column == 1 ? Theme.fg : crumb1.has-hover ? Theme.fg2 : Theme.dim;
+                            font-size: Theme.font-small;
+                            letter-spacing: 1.1px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            crumb1 := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.refocus();
+                                    root.column = 1;
+                                }
+                            }
+                        }
+                        if root.column == 2: Text {
+                            text: "/";
+                            color: Theme.dimmer;
+                            font-size: Theme.font-small;
+                            vertical-alignment: center;
+                        }
+                        if root.column == 2: Text {
+                            text: root.cur-item.label.to-uppercase();
+                            color: Theme.fg;
+                            font-size: Theme.font-small;
+                            letter-spacing: 1.1px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            horizontal-stretch: root.column == 2 ? 0 : 1;
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
                     }
                 }
-                property <string> shown-page: root.cur-page;
-                changed shown-page => { flick.content-y = 0; }
 
-                flick := Flickable {
-                    y: header.height;
-                    height: parent.height - header.height - footer.height;
-                    content-height: list.preferred-height;
-                    list := VerticalLayout {
-                        width: flick.width;
-                        padding-bottom: 14px;
+                // The columns.
+                columns := Rectangle {
+                    vertical-stretch: 1;
+                    property <length> w: self.width;
+                    // Settings and editor share the space after the first column.
+                    property <length> x2: root.single ? 0 : root.c1 + 1px;
+                    property <length> x3: root.single ? 0 : root.c1 + root.c2 + 2px;
+                    property <bool> span: root.n-stops == 0;
 
-                        // --- Screens: arrangement, size, orientation, crop
-                        if root.cur-page == "screens": VerticalLayout {
-                            GroupTitle { text: "LAYOUT"; }
-                            Setting {
-                                label: "Screens";
-                                key: "Tab";
-                                hint: root.layout-names[root.layout];
-                                ChoiceGrid {
-                                    items: root.layout-items;
-                                    columns: 3;
-                                    value <=> root.layout;
-                                    changed => { root.changed(); }
-                                }
+                    // 1: categories and actions.
+                    Rectangle {
+                        visible: !root.single || root.column == 0;
+                        x: 0;
+                        width: root.single ? columns.w : root.c1;
+                        VerticalLayout {
+                            ColumnHead {
+                                text: root.rail ? "" : "Menu";
+                                active: root.column == 0;
+                                menu-icon: root.rail;
                             }
-                            GroupTitle { text: "SIZE & POSITION"; }
-                            SliderSetting {
-                                label: "Bottom screen size";
-                                hint: root.layout >= 4 ? "Relative to the top screen. Used when both screens show" : "Relative to the top screen";
-                                minimum: 0.25;
-                                maximum: 2.0;
-                                step: 0.05;
-                                suffix: "×";
-                                value <=> root.bottom-scale;
-                                changed => { root.changed(); }
-                                QuickChips {
-                                    values: [0.5, 0.75, 1.0, 1.5, 2.0];
-                                    labels: ["½×", "¾×", "1×", "1½×", "2×"];
-                                    value <=> root.bottom-scale;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            SliderSetting {
-                                label: "Smaller screen position";
-                                hint: root.tate == 0 ? "Where the smaller screen sits along the shared edge" : "Where the smaller screen sits, as seen with your head turned the same way";
-                                minimum: 0;
-                                maximum: 1;
-                                step: 0.05;
-                                scale: 100;
-                                suffix: "%";
-                                value <=> root.screen-offset;
-                                changed => { root.changed(); }
-                                QuickChips {
-                                    values: [0, 0.5, 1];
-                                    labels: root.layout == 2 || root.layout == 3 ? ["Top", "Middle", "Bottom"] : ["Left", "Centre", "Right"];
-                                    value <=> root.screen-offset;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            Setting {
-                                label: "Gap between screens";
-                                hint: "In 3DS pixels. Hinge matches the gap on a real 3DS";
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    GStepper {
-                                        minimum: 0;
-                                        maximum: 120;
-                                        step: 2;
-                                        suffix: " px";
-                                        value <=> root.separator;
-                                        changed => { root.changed(); }
+                            nav-scroll := OsdScroll {
+                                for c[i] in root.cats: NavRow {
+                                    num: (i < 9 ? "0" : "") + (i + 1);
+                                    icon: c.icon;
+                                    title: c.title;
+                                    live: c.live;
+                                    page: true;
+                                    foc: root.column == 0 && root.cat == i;
+                                    sel: root.column != 0 && root.cat == i;
+                                    rail: root.rail;
+                                    show-num: !root.menu-only;
+                                    clicked => {
+                                        root.click-cat(i);
                                     }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        QuickChips {
-                                            values: [0, 28];
-                                            labels: ["None", "Hinge"];
-                                            value <=> root.separator;
-                                            changed => { root.changed(); }
-                                        }
+                                    reveal(y, h) => {
+                                        nav-scroll.reveal(y, h);
                                     }
                                 }
-                            }
-                            GroupTitle { text: "ORIENTATION"; }
-                            Setting {
-                                label: "Tate mode";
-                                key: "T";
-                                hint: root.tate == 0
-                                    ? "Turns the whole console: for a monitor on its side, or games held sideways"
-                                    : "Layout and offset are as seen with your head turned the same way";
-                                ChoiceGrid {
-                                    items: root.tate-items;
-                                    columns: 3;
-                                    value <=> root.tate;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            Setting {
-                                label: "Screen rotation";
-                                hint: "Turns one screen. Tate mode turns the whole console";
-                                HorizontalLayout {
-                                    spacing: 14px;
-                                    RotateControl {
-                                        caption: "Top screen";
-                                        pictures: root.rotation-items;
-                                        degrees <=> root.top-rotation;
-                                        changed => { root.changed(); }
-                                    }
-                                    RotateControl {
-                                        caption: "Bottom screen";
-                                        pictures: root.rotation-items;
-                                        degrees <=> root.bottom-rotation;
-                                        changed => { root.changed(); }
-                                    }
-                                }
-                            }
-                            GroupTitle { text: "CROP"; }
-                            Setting {
-                                label: "Crop";
-                                hint: root.is-3ds ? "For DS, GBA and Virtual Console games" : "For GBA games";
-                                GDropdown {
-                                    options: root.crop-names;
-                                    value <=> root.crop-index;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            SwitchSetting {
-                                label: "Game-specific crops";
-                                hint: "Adds crops for Pokémon, Mystery Dungeon…";
-                                checked <=> root.game-crops;
-                                toggled => {
-                                    root.crop-index = 0;
-                                    root.changed();
-                                }
-                            }
-                        }
-
-                        // --- Picture: scaling, filter, colour, HDR
-                        if root.cur-page == "picture": VerticalLayout {
-                            GroupTitle { text: "SCALING"; }
-                            SwitchSetting {
-                                label: "Integer scaling";
-                                hint: "Sharp pixels, may leave borders";
-                                checked <=> root.integer-scaling;
-                                toggled => { root.changed(); }
-                            }
-                            SwitchSetting {
-                                label: "Smoothing";
-                                hint: "Blur when scaling";
-                                checked <=> root.smoothing;
-                                toggled => { root.changed(); }
-                            }
-                            GroupTitle { text: "SCREEN FILTER"; }
-                            Setting {
-                                label: "Screen filter";
-                                key: "F";
-                                hint: "Shown when each 3DS pixel is at least 2 screen pixels";
-                                ChoiceGrid {
-                                    items: root.filter-items;
-                                    columns: 4;
-                                    art-height: 32px;
-                                    value <=> root.filter-style;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            SliderSetting {
-                                label: "Filter strength";
-                                hint: root.filter-style == 0 ? "Used once a screen filter is picked" : "";
-                                minimum: 0;
-                                maximum: 100;
-                                step: 5;
-                                suffix: "%";
-                                value <=> root.filter-strength;
-                                changed => { root.changed(); }
-                            }
-                            GroupTitle { text: "COLOUR"; }
-                            SwitchSetting {
-                                label: "GBA screen colours";
-                                key: "G";
-                                hint: "Colour correction: softer colours like the GBA's screen, for GBA and Virtual Console games";
-                                checked: root.color-correction == 1;
-                                arrows-toggle: true;
-                                toggled => {
-                                    root.color-correction = self.checked ? 1 : 0;
-                                    root.changed();
-                                }
-                            }
-                            SwitchSetting {
-                                label: "HDR output";
-                                enabled: root.hdr-supported;
-                                hint: root.hdr-supported ? root.hdr-status : "Not available on this system";
-                                checked <=> root.hdr-output;
-                                toggled => { root.changed(); }
-                            }
-                            SliderSetting {
-                                label: "HDR brightness";
-                                enabled: root.hdr-supported;
-                                hint: "White level; raised further to make up for the filter";
-                                minimum: 100;
-                                maximum: 1000;
-                                step: 25;
-                                suffix: " nits";
-                                value <=> root.hdr-brightness;
-                                changed => { root.changed(); }
-                            }
-                        }
-
-                        // --- 3D
-                        if root.cur-page == "3d": VerticalLayout {
-                            Rectangle {
-                                height: note3d.preferred-height + 16px;
-                                note3d := HorizontalLayout {
-                                    x: 14px;
-                                    y: 12px;
-                                    width: parent.width - 28px;
-                                    spacing: 8px;
-                                    VerticalLayout {
-                                        alignment: start;
-                                        padding-top: 4px;
-                                        Rectangle {
-                                            width: 8px;
-                                            height: 8px;
-                                            border-radius: 4px;
-                                            background: root.can-3d ? #46c35a : #f0b429;
-                                        }
-                                    }
-                                    VerticalLayout {
-                                        spacing: 1px;
-                                        Text {
-                                            text: root.can-3d ? "This board supports 3D" : "3D not available";
-                                            color: G.text;
-                                            font-size: 12.5px;
-                                            font-weight: 600;
-                                        }
-                                        if !root.can-3d: Hint {
-                                            text: root.no-3d-reason;
-                                        }
-                                    }
-                                }
-                            }
-                            GroupTitle { text: "CAPTURE"; }
-                            SwitchSetting {
-                                label: "Capture in 3D";
-                                checked <=> root.enable-3d;
-                                toggled => { root.changed(); }
-                            }
-                            Setting {
-                                label: "3D display";
-                                key: "D";
-                                hint: root.mode-3d != 0 && !root.enable-3d ? root.mode-3d-names[root.mode-3d] + ". 3D capture is off: turn on “Capture in 3D” to see this mode"
-                                    : root.mode-3d == 3 ? "Row interleaved, for polarised-glasses 3D TVs and monitors: each screen row goes to one eye. Use fullscreen. If the depth looks inside out, turn on Swap eyes"
-                                    : root.mode-3d == 2 ? "3D glasses. Turn the console's 3D slider up"
-                                    : root.mode-3d-names[root.mode-3d];
-                                ChoiceGrid {
-                                    items: root.mode-3d-items;
-                                    columns: 4;
-                                    value <=> root.mode-3d;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            GroupTitle { text: "GLASSES & DEPTH"; }
-                            Setting {
-                                label: "Glasses";
-                                enabled: root.mode-3d == 2;
-                                hint: root.mode-3d != 2 ? "For the 3D glasses display"
-                                    : root.anaglyph-names[root.anaglyph-style] + ": " + (root.swap-eyes ? root.anaglyph-other-lens : root.anaglyph-lens)[root.anaglyph-style] + " lens over the left eye";
-                                ChoiceGrid {
-                                    items: root.anaglyph-items;
-                                    columns: 5;
-                                    art-height: 26px;
-                                    enabled: root.mode-3d == 2;
-                                    value <=> root.anaglyph-style;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            SwitchSetting {
-                                label: "Swap eyes";
-                                hint: "If the depth looks inside out";
-                                checked <=> root.swap-eyes;
-                                toggled => { root.changed(); }
-                            }
-                            SliderSetting {
-                                label: "Depth";
-                                enabled: root.mode-3d != 0;
-                                hint: root.mode-3d == 0 ? "For the 3D display modes" : "Moves the two eye images apart (further away) or together (closer). 0 is as captured";
-                                minimum: -10;
-                                maximum: 10;
-                                step: 1;
-                                suffix: " px";
-                                centre-mark: true;
-                                value <=> root.depth-shift;
-                                changed => { root.changed(); }
-                            }
-                            GroupTitle { text: "VR & 3D TV"; }
-                            SwitchSetting {
-                                label: "Half side by side";
-                                enabled: root.mode-3d == 1;
-                                hint: root.mode-3d != 1 ? "For the Side by side display" : "Squeezes both eyes into one normal-width picture. Use it if the VR app or 3D TV shows the picture stretched";
-                                checked <=> root.sbs-half;
-                                toggled => { root.changed(); }
-                            }
-                            SwitchSetting {
-                                label: "Bottom screen in each eye";
-                                enabled: root.mode-3d == 1;
-                                hint: root.mode-3d != 1 ? "For the Side by side display" : "For VR: puts the bottom screen under the 3D top screen in both eyes. Use with fullscreen";
-                                checked <=> root.sbs-bottom;
-                                toggled => { root.changed(); }
-                            }
-                        }
-
-                        // --- Window: windows, overlay, latency
-                        if root.cur-page == "window": VerticalLayout {
-                            GroupTitle { text: "WINDOWS"; }
-                            SwitchSetting {
-                                label: "Fullscreen";
-                                key: "F11";
-                                enabled: !root.kiosk;
-                                hint: root.kiosk ? "Always fullscreen in the kiosk" : "F11 or double click";
-                                // Two-way, so the switch keeps following F11 and double clicks.
-                                checked <=> root.fullscreen;
-                                toggled => { root.toggle-fullscreen(); }
-                            }
-                            SwitchSetting {
-                                label: "Split into two windows";
-                                enabled: !root.kiosk;
-                                hint: root.kiosk ? "The kiosk has a single output" : "Bottom screen gets its own window (for a second monitor)";
-                                checked <=> root.split-windows;
-                                toggled => { root.changed(); }
-                            }
-                            SwitchSetting {
-                                label: "Menu in its own window";
-                                enabled: !root.kiosk;
-                                hint: root.kiosk ? "The kiosk has a single output" : "The menu and settings open in a separate window, and the game keeps the whole main window";
-                                checked <=> root.menu-window;
-                                toggled => { root.changed(); }
-                            }
-                            SwitchSetting {
-                                label: "Stats overlay";
-                                key: "S";
-                                hint: "Frame rates, bad transfers and the capture mode over the game";
-                                checked <=> root.show-stats;
-                                toggled => { root.changed(); }
-                            }
-                            GroupTitle { text: "LATENCY & MOTION"; }
-                            SwitchSetting {
-                                label: "VSync";
-                                enabled: root.vsync-supported;
-                                hint: !root.vsync-supported ? "Not available with this renderer"
-                                    : root.bfi != 0 ? "Kept on while black frame insertion is on" : "Off shows frames sooner (less lag) but can tear";
-                                checked <=> root.vsync;
-                                toggled => { root.changed(); }
-                            }
-                            Setting {
-                                label: "Black frame insertion";
-                                hint: root.bfi-names[root.bfi] + ". " + root.bfi-status;
-                                GSeg {
-                                    options: ["Off", "Auto", "1", "2", "3"];
-                                    value <=> root.bfi;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                        }
-
-                        // --- Audio
-                        if root.cur-page == "audio": VerticalLayout {
-                            GroupTitle { text: "OUTPUT"; }
-                            SliderSetting {
-                                label: "Volume";
-                                key: "M";
-                                hint: root.muted ? "Muted. The speaker button or M turns the sound back on" : "";
-                                minimum: 0;
-                                maximum: 200;
-                                step: 5;
-                                suffix: "%";
-                                show-mute: true;
-                                muted <=> root.muted;
-                                value <=> root.volume;
-                                changed => { root.changed(); }
-                                mute-toggled => { root.changed(); }
-                            }
-                            Setting {
-                                label: "Output device";
-                                GDropdown {
-                                    options: root.audio-devices;
-                                    empty-text: "Default";
-                                    value <=> root.audio-device-index;
-                                    changed => { root.changed(); }
-                                }
-                            }
-                            GroupTitle { text: "SYNC"; }
-                            SliderSetting {
-                                label: "Audio delay";
-                                hint: "Plays sound later, to match a TV or upscaler that adds video lag";
-                                minimum: 0;
-                                maximum: 300;
-                                step: 10;
-                                suffix: " ms";
-                                value <=> root.audio-delay;
-                                changed => { root.changed(); }
-                            }
-                        }
-
-                        // --- Profiles: one-click looks, saved profiles, reset
-                        if root.cur-page == "profiles": VerticalLayout {
-                            GroupTitle { text: "LOOKS"; }
-                            for preset[i] in root.presets: ListButton {
-                                title: preset.name;
-                                detail: preset.detail;
-                                clicked => { root.apply-preset(i); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 6px;
-                                Hint {
-                                    text: "Sets the screens, scaling and filter. Audio, theme and connection settings stay as they are.";
-                                }
-                            }
-                            GroupTitle { text: "PROFILES"; }
-                            VerticalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 6px;
-                                spacing: 8px;
                                 Rectangle {
-                                    height: 2 * 34px + 6px;
-                                    for slot[i] in root.profile-exists: Rectangle {
-                                        x: Math.mod(i, 5) * (parent.width + 6px) / 5;
-                                        y: Math.floor(i / 5) * 40px;
-                                        width: (parent.width + 6px) / 5 - 6px;
-                                        height: 34px;
-                                        GButton {
-                                            width: parent.width;
-                                            height: parent.height;
-                                            text: "" + (i + 1);
-                                            primary: i == root.profile-slot;
-                                            clicked => { root.profile-slot = i; }
-                                        }
-                                        if slot: Rectangle {
-                                            x: parent.width - 11px;
-                                            y: 5px;
-                                            width: 6px;
-                                            height: 6px;
-                                            border-radius: 3px;
-                                            background: i == root.profile-slot ? #ffffff : G.accent;
-                                        }
+                                    height: root.rail ? 13px : 33px;
+                                    Rectangle {
+                                        x: root.rail ? 8px : 10px;
+                                        y: 8px;
+                                        width: parent.width - 2 * self.x;
+                                        height: 1px;
+                                        background: Theme.line2;
+                                    }
+                                    if !root.rail: Text {
+                                        x: 10px;
+                                        y: 16px;
+                                        text: "SYSTEM";
+                                        color: Theme.dimmer;
+                                        font-size: 9.5px;
+                                        letter-spacing: 1.7px;
                                     }
                                 }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    GButton {
-                                        horizontal-stretch: 1;
-                                        text: "Load " + (root.profile-slot + 1);
-                                        primary: true;
-                                        enabled: root.profile-exists[root.profile-slot];
-                                        clicked => { root.load-profile(root.profile-slot); }
+                                for a[j] in root.actions: NavRow {
+                                    icon: a.icon;
+                                    title: a.text;
+                                    shortcut: a.shortcut;
+                                    primary: a.primary;
+                                    disabled: !a.enabled;
+                                    foc: root.column == 0 && root.cat == root.cats.length + j;
+                                    rail: root.rail;
+                                    show-num: !root.menu-only;
+                                    clicked => {
+                                        root.click-cat(root.cats.length + j);
                                     }
-                                    GButton {
-                                        horizontal-stretch: 1;
-                                        text: (root.profile-exists[root.profile-slot] ? "Overwrite " : "Save to ") + (root.profile-slot + 1);
-                                        clicked => { root.save-profile(root.profile-slot); }
+                                    reveal(y, h) => {
+                                        nav-scroll.reveal(y, h);
                                     }
-                                }
-                                Hint {
-                                    text: "A dot marks a saved profile. While playing, keys 1–9 and 0 load profiles 1–10.";
-                                }
-                            }
-                            GroupTitle { text: "RESET"; }
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 6px;
-                                spacing: 10px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    Text {
-                                        text: "Reset all settings";
-                                        color: G.text;
-                                        font-size: G.font-label;
-                                        font-weight: 600;
-                                    }
-                                    Hint {
-                                        text: "Back to the defaults. Saved profiles are kept";
-                                    }
-                                }
-                                GButton {
-                                    text: "Reset";
-                                    clicked => { root.reset-settings(); }
                                 }
                             }
                         }
+                    }
+                    if !root.single: Rectangle {
+                        x: root.c1;
+                        width: 1px;
+                        background: Theme.line;
+                    }
 
-                        // --- App: connection, theme, power, help
-                        if root.cur-page == "app": VerticalLayout {
-                            GroupTitle { text: "CONNECTION"; }
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 7px;
-                                padding-bottom: 7px;
-                                spacing: 10px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 2px;
-                                    Text {
-                                        text: root.connected ? root.device-name : "Not connected";
-                                        color: G.text;
-                                        font-size: G.font-label;
-                                        font-weight: 600;
-                                        overflow: elide;
+                    // 2: the page's settings.
+                    Rectangle {
+                        visible: !root.on-action && (!root.single || root.column == 1);
+                        x: columns.x2;
+                        width: root.single || columns.span ? columns.w - columns.x2 : root.c2;
+                        VerticalLayout {
+                            ColumnHead {
+                                text: root.on-action ? "" : root.cats[root.cat].title;
+                                active: root.column == 1;
+                                tag: !root.on-action && root.cats[root.cat].live ? (root.menu-only ? "LIVE ON GAME WINDOW" : "LIVE") : "";
+                            }
+                            page-scroll := OsdScroll {
+                                for i in root.entry-count(root.cur-page): OsdRow {
+                                    item: root.entry(root.cur-page, i);
+                                    cursor: i == root.cur-entry;
+                                    active: root.column == 1;
+                                    show-hints: root.single;
+                                    select => {
+                                        root.click-row(i);
+                                        if (root.single) {
+                                            root.activate();
+                                        }
                                     }
-                                    Hint {
-                                        text: root.connected ? "Driver: " + root.device-driver : root.status-message;
+                                    cycle(d) => {
+                                        root.click-row(i);
+                                        if (self.item.reason == "") {
+                                            if (self.item.kind == Kind.toggle) {
+                                                root.set-toggle(self.item.id, !self.item.on);
+                                            } else {
+                                                root.step-choice(self.item, d);
+                                            }
+                                        }
+                                    }
+                                    run(b) => {
+                                        root.click-row(i);
+                                        root.opt = b;
+                                        root.run-button(self.item, b);
+                                    }
+                                    reveal(y, h) => {
+                                        page-scroll.reveal(y, h);
                                     }
                                 }
-                                VerticalLayout {
-                                    alignment: center;
-                                    GButton {
-                                        text: "Disconnect";
-                                        enabled: root.connected || root.connecting;
-                                        clicked => { root.disconnect(); }
-                                    }
-                                }
-                            }
-                            SwitchSetting {
-                                label: "Connect automatically";
-                                hint: "Connect and reconnect when a board is plugged in";
-                                checked <=> root.auto-connect;
-                                toggled => { root.changed(); }
-                            }
-                            Setting {
-                                label: "Boards found";
-                                hint: root.devices.length == 0 ? "None. Check the cable and the driver (see README)."
-                                    : root.devices.length > 1 ? "Open cc3dsfs again to show another board at the same time" : "";
-                            }
-                            for dev[i] in root.devices: dev-row := HorizontalLayout {
-                                property <bool> current: root.connected && dev.name == root.device-name;
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-bottom: 8px;
-                                spacing: 10px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    Text {
-                                        text: dev.name;
-                                        color: G.text;
-                                        font-size: 12.5px;
-                                        font-weight: 600;
-                                        overflow: elide;
-                                    }
-                                    Text {
-                                        text: dev.detail;
-                                        color: G.dim;
-                                        font-size: G.font-hint;
-                                        overflow: elide;
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    GButton {
-                                        text: dev-row.current ? "Connected" : "Connect";
-                                        primary: !dev-row.current;
-                                        enabled: !dev-row.current;
-                                        clicked => { root.connect-device(i); }
+                                // The Slint licence attribution.
+                                if root.cur-page == "status": Rectangle {
+                                    height: 150px;
+                                    Rectangle {
+                                        x: 10px;
+                                        y: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height - 16px;
+                                        border-width: 1px;
+                                        border-color: Theme.line2;
+                                        AboutSlint { }
                                     }
                                 }
                             }
-                            GroupTitle { text: "THEME"; }
-                            Setting {
-                                label: "Accent colour";
-                                hint: Theme.names[root.theme];
-                                Swatches {
-                                    colors: [#12a5e2, #3d4148, #e23a2e, #ef6f8f, #8fa3b3, #4caf50, #6c4bc6];
-                                    value <=> root.theme;
-                                    changed => { root.changed(); }
+                        }
+                    }
+                    if !root.single && !root.on-action && !columns.span: Rectangle {
+                        x: root.c1 + root.c2 + 1px;
+                        width: 1px;
+                        background: Theme.line;
+                    }
+
+                    // 3: the editor for the selected setting.
+                    Rectangle {
+                        visible: !root.on-action && root.n-stops > 0 && (root.single ? root.column == 2 : true);
+                        x: columns.x3;
+                        width: columns.w - columns.x3;
+                        VerticalLayout {
+                            ColumnHead {
+                                text: root.cur-item.kind == Kind.list ? "Actions" : root.cur-item.kind == Kind.toggle ? "Switch"
+                                    : root.cur-item.kind == Kind.choice ? "Select" : root.cur-item.kind == Kind.slider ? "Adjust" : "Action";
+                                active: root.column == 2;
+                            }
+                            editor-scroll := OsdScroll {
+                                pad-top: 0;
+                                pad-bottom: 0;
+                                OsdEditor {
+                                    item: root.cur-item;
+                                    active: root.column == 2;
+                                    opt: root.opt;
+                                    number-request: root.number-request;
+                                    number-char: root.number-char;
+                                    activate => {
+                                        root.click-editor();
+                                    }
+                                    pick(i) => {
+                                        let it = root.cur-item;
+                                        if (it.reason == "") {
+                                            if (it.kind == Kind.toggle) {
+                                                root.set-toggle(it.id, i == 1);
+                                            } else if (it.visual == "theme") {
+                                                root.opt = i;
+                                                root.set-choice(it.id, i);
+                                            } else if (i != it.index) {
+                                                root.set-choice(it.id, i);
+                                            }
+                                        }
+                                    }
+                                    run(b) => {
+                                        root.opt = b;
+                                        root.run-button(root.cur-item, b);
+                                    }
+                                    set-number(v) => {
+                                        root.snap-set(root.cur-item, v);
+                                    }
+                                    nudge(d) => {
+                                        root.nudge(root.cur-item, d);
+                                    }
+                                    keys-back => {
+                                        root.refocus();
+                                    }
+                                    reveal(y, h) => {
+                                        editor-scroll.reveal(y, h);
+                                    }
                                 }
                             }
-                            if root.kiosk: GroupTitle { text: "POWER"; }
-                            if root.kiosk: VerticalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 6px;
-                                spacing: 8px;
+                        }
+                    }
+
+                    // A global action: what it does, and its button.
+                    Rectangle {
+                        visible: root.on-action && !root.single;
+                        x: columns.x2;
+                        width: columns.w - columns.x2;
+                        VerticalLayout {
+                            ColumnHead {
+                                text: "System";
+                            }
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                padding-top: 22px;
+                                spacing: 0;
+                                alignment: start;
                                 HorizontalLayout {
-                                    spacing: 10px;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        alignment: center;
-                                        Text {
-                                            text: "Shut down";
-                                            color: G.text;
-                                            font-size: G.font-label;
-                                            font-weight: 600;
-                                        }
-                                        Hint {
-                                            text: "Turn the Raspberry Pi off safely before unplugging it";
-                                        }
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        GButton {
-                                            text: "Shut down";
-                                            primary: true;
-                                            clicked => { root.power("poweroff"); }
+                                    alignment: start;
+                                    Rectangle {
+                                        width: 44px;
+                                        height: 44px;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+                                        OsdIcon {
+                                            name: root.cur-action.icon;
+                                            size: 22px;
+                                            tint: root.cur-action.enabled ? Theme.accent-hi : Theme.dimmer;
                                         }
                                     }
                                 }
-                                HorizontalLayout {
-                                    spacing: 10px;
+                                Rectangle {
+                                    height: 14px;
+                                }
+                                Text {
+                                    text: root.cur-action.text.to-uppercase();
+                                    color: Theme.fg;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                }
+                                if root.cur-action.shortcut != "": HorizontalLayout {
+                                    padding-top: 6px;
+                                    spacing: 6px;
+                                    alignment: start;
                                     Text {
-                                        horizontal-stretch: 1;
-                                        text: "Restart";
-                                        color: G.text;
-                                        font-size: G.font-label;
-                                        font-weight: 600;
+                                        text: "SHORTCUT";
+                                        color: Theme.dim;
+                                        font-size: Theme.font-tiny;
+                                        letter-spacing: 1.2px;
                                         vertical-alignment: center;
                                     }
-                                    GButton {
-                                        text: "Restart";
-                                        clicked => { root.power("reboot"); }
+                                    Kbd {
+                                        text: root.cur-action.shortcut;
                                     }
+                                }
+                                Rectangle {
+                                    height: 8px;
+                                }
+                                Text {
+                                    text: root.action-text;
+                                    color: Theme.fg2;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                    width: columns.w - columns.x2 - 40px;
+                                }
+                                Rectangle {
+                                    height: 14px;
                                 }
                                 HorizontalLayout {
-                                    spacing: 10px;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        alignment: center;
-                                        Text {
-                                            text: "Exit to console";
-                                            color: G.text;
-                                            font-size: G.font-label;
-                                            font-weight: 600;
+                                    alignment: start;
+                                    Rectangle {
+                                        width: min(280px, parent.width);
+                                        height: 34px;
+                                        border-width: 1px;
+                                        border-color: root.cur-action.enabled ? Theme.accent-hi : Theme.line;
+                                        background: big-touch.has-hover && root.cur-action.enabled ? Theme.hover : transparent;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 8px;
+                                            Kbd {
+                                                y: (parent.height - self.height) / 2;
+                                                glyph: "enter";
+                                                tint: root.cur-action.enabled ? Theme.accent-hi : Theme.dimmer;
+                                                edge: root.cur-action.enabled ? Theme.accent-hi.with-alpha(0.5) : Theme.line;
+                                            }
+                                            Text {
+                                                text: root.cur-action.text.to-uppercase();
+                                                color: root.cur-action.enabled ? Theme.accent-hi : Theme.dimmer;
+                                                font-size: Theme.font-nav;
+                                                letter-spacing: 1.7px;
+                                                vertical-alignment: center;
+                                            }
                                         }
-                                        Hint {
-                                            text: "Stops the kiosk until the next restart";
+                                        big-touch := TouchArea {
+                                            mouse-cursor: root.cur-action.enabled ? pointer : default;
+                                            clicked => {
+                                                root.refocus();
+                                                root.run-action(root.cur-action);
+                                            }
                                         }
                                     }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        GButton {
-                                            text: "Exit";
-                                            clicked => { root.quit(); }
-                                        }
-                                    }
-                                }
-                            }
-                            GroupTitle { text: "STATUS"; }
-                            VerticalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 6px;
-                                spacing: 4px;
-                                for line in [
-                                    { k: "Board", v: root.connected ? root.device-name : "Not connected" },
-                                    { k: "Driver", v: root.connected ? root.device-driver : "-" },
-                                    { k: "Frame rate", v: root.fps + " fps" },
-                                    { k: "3D", v: root.can-3d ? (root.enable-3d ? "On" : "Off") : "Not available" },
-                                ]: HorizontalLayout {
-                                    spacing: 10px;
-                                    Text {
-                                        width: 80px;
-                                        text: line.k;
-                                        color: G.dim;
-                                        font-size: 12px;
-                                    }
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: line.v;
-                                        color: G.text;
-                                        font-size: 12px;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-                            GroupTitle { text: "CONTROLS"; }
-                            VerticalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 6px;
-                                spacing: 8px;
-                                Hint {
-                                    text: "Controller: D-pad / stick move · A select · B close · Start or HOME: menu · Select: screenshot · LB / RB: layout";
-                                }
-                                Hint {
-                                    text: "Keys: Esc menu · F11 fullscreen · F12 screenshot · 1-9, 0 load profile · Tab layout · T tate · D 3D display · F filter · G colour · S stats · M mute · right click menu";
-                                }
-                            }
-                            GroupTitle { text: "ABOUT"; }
-                            VerticalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 6px;
-                                spacing: 6px;
-                                Hint {
-                                    text: "cc3dsfs Rust edition. Based on cc3dsfs by Lorenzooone (MIT).";
-                                }
-                                AboutSlint {
-                                    height: 120px;
                                 }
                             }
                         }
                     }
                 }
 
-                // Footer: quit, screenshot, fullscreen, and back to the game.
-                footer := Rectangle {
-                    y: parent.height - self.height;
-                    height: 50px;
+                // Footer: key legends, and why the menu stays open.
+                Rectangle {
+                    min-height: 30px;
                     Rectangle {
                         y: 0;
                         height: 1px;
-                        background: G.line;
+                        background: Theme.line;
                     }
                     HorizontalLayout {
-                        padding: 10px;
-                        spacing: 8px;
-                        GButton {
-                            icon: Icons.power;
-                            text: root.kiosk ? "Power" : "Quit";
-                            scroll-on-focus: false;
-                            clicked => {
-                                if (root.kiosk) {
-                                    root.page = "app";
-                                } else {
-                                    root.quit();
-                                }
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: root.single ? 12px : 16px;
+                        for l in root.legends: LegendItem {
+                            legend: l;
+                            pads: !root.single;
+                            clicked(k) => {
+                                root.key-action(k);
                             }
-                        }
-                        if root.connected: GButton {
-                            icon: Icons.camera;
-                            scroll-on-focus: false;
-                            clicked => { root.screenshot(); }
-                        }
-                        if !root.kiosk: GButton {
-                            icon: Icons.fullscreen;
-                            scroll-on-focus: false;
-                            clicked => { root.toggle-fullscreen(); }
                         }
                         Rectangle {
                             horizontal-stretch: 1;
                         }
-                        GButton {
-                            icon: root.connected ? Icons.play : "";
-                            text: root.connected ? "Resume" : "Connect";
-                            primary: true;
-                            scroll-on-focus: false;
-                            enabled: root.connected || root.devices.length > 0;
-                            clicked => {
-                                if (root.connected) {
-                                    root.menu-open = false;
-                                } else {
-                                    root.connect-device(0);
-                                }
-                            }
+                        if !root.can-close && !root.single: Text {
+                            text: "CONNECT A BOARD TO CLOSE THE MENU";
+                            color: root.flash ? #ffffff : Theme.warn;
+                            font-size: Theme.font-tiny;
+                            letter-spacing: 1.2px;
+                            vertical-alignment: center;
+                            overflow: elide;
                         }
+                    }
+                }
+                if !root.can-close && root.single: Rectangle {
+                    height: 20px;
+                    Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        text: "CONNECT A BOARD TO CLOSE THE MENU";
+                        color: root.flash ? #ffffff : Theme.warn;
+                        font-size: Theme.font-tiny;
+                        letter-spacing: 1.2px;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }
 
-            // The rail: one button per page.
-            rail := Rectangle {
-                x: panel.rail-side ? parent.width - panel.rail-size : 0;
+            // The accent strip on top.
+            Rectangle {
+                x: 0;
                 y: 0;
-                width: panel.rail-side ? panel.rail-size : parent.width;
-                height: panel.rail-side ? parent.height : panel.rail-size;
-                background: G.rail;
-                property <length> item: panel.rail-side ? Math.min(58px, (self.height - 12px) / root.rail-pages.length) : self.width / root.rail-pages.length;
-                for p[i] in root.rail-pages: RailButton {
-                    x: panel.rail-side ? 0 : i * rail.item;
-                    y: panel.rail-side ? 6px + i * rail.item : 0;
-                    width: panel.rail-side ? rail.width : rail.item;
-                    height: panel.rail-side ? rail.item : rail.height;
-                    vertical: panel.rail-side;
-                    label: p.label;
-                    glyph: p.glyph;
-                    active: root.cur-page == p.id;
-                    clicked => { root.page = p.id; }
-                }
+                width: parent.width;
+                height: 2px;
+                background: Theme.accent;
             }
         }
 
-        // Short notifications ("Profile 1 saved").
+        // Short notifications ("Profile 1 saved"), over the game, or above
+        // the footer in the menu window.
         if root.toast != "": Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 54px;
-            width: toast-text.preferred-width + 36px;
-            height: 36px;
-            border-radius: 18px;
-            background: #000000cc;
+            x: ((root.menu-only ? root.width : root.game-w) - self.width) / 2;
+            y: root.menu-only ? root.height - self.height - 44px : 16px;
+            width: min(toast-text.preferred-width + 30px, (root.menu-only ? root.width : root.game-w) - 24px);
+            height: 30px;
+            background: #06080ae6;
+            border-width: 1px;
+            border-color: Theme.line;
+            Rectangle {
+                x: 0;
+                width: 3px;
+                background: Theme.accent;
+            }
             toast-text := Text {
+                x: 15px;
+                width: parent.width - 24px;
                 text: root.toast;
-                color: #ffffff;
-                font-size: Theme.font-body;
+                color: Theme.fg;
+                font-size: Theme.font-nav;
+                letter-spacing: 0.4px;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }
