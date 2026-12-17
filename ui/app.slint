@@ -231,6 +231,8 @@ export component AppWindow inherits Window {
     in-out property <bool> menu-window;
     in-out property <bool> auto-connect: true;
     in-out property <int> theme: 0;
+    in-out property <int> appearance: 0;
+    in-out property <float> menu-scale: 100;
     in-out property <int> filter-style;
     in-out property <float> filter-strength: 30;
     in-out property <bool> hdr-output;
@@ -318,20 +320,23 @@ export component AppWindow inherits Window {
     // columns when wide, an icon rail for the categories when narrower, one
     // column at a time docked right, or a bottom sheet on narrow windows.
     // The menu-only window is all panel.
-    property <int> tier: root.menu-only ? (root.width >= 740px ? 0 : root.width >= 560px ? 1 : 2)
-        : root.width >= 1180px ? 0 : root.width >= 900px ? 1 : root.width >= 640px ? 2 : 3;
+    property <float> menu-zoom: root.menu-scale / 100;
+    property <length> menu-width: root.width / root.menu-zoom;
+    property <int> tier: root.menu-only ? (root.menu-width >= 740px ? 0 : root.menu-width >= 560px ? 1 : 2)
+        : root.menu-width >= 1180px ? 0 : root.menu-width >= 900px ? 1 : root.menu-width >= 640px ? 2 : 3;
     property <bool> rail: root.tier == 1;
     property <bool> single: root.tier >= 2;
     property <bool> floating: !root.menu-only && root.tier <= 1;
     property <length> c1: root.tier == 0 ? (root.menu-only ? 170px : 200px) : 52px;
-    property <length> c2: root.menu-only ? round((root.width - root.c1 - 2px) * 0.53 / 1px) * 1px : root.tier == 0 ? 330px : 300px;
-    property <length> c3: root.menu-only ? root.width - root.c1 - 2px - root.c2 : root.tier == 0 ? 290px : 270px;
+    property <length> c2: root.menu-only ? round((root.menu-width - root.c1 - 2px) * 0.53 / 1px) * 1px : root.tier == 0 ? 330px : 300px;
+    property <length> c3: root.menu-only ? root.menu-width - root.c1 - 2px - root.c2 : root.tier == 0 ? 290px : 270px;
+    // Panel dimensions are physical layout lengths; its contents use menu units.
     property <length> panel-w: root.menu-only ? root.width
-        : root.floating ? root.c1 + root.c2 + root.c3 + 4px
-        : root.tier == 2 ? round(max(320px, min(420px, root.width * 0.48)) / 1px) * 1px : root.width;
+        : root.floating ? (root.c1 + root.c2 + root.c3 + 4px) * root.menu-zoom
+        : root.tier == 2 ? min(root.width, max(320px, min(420px, root.menu-width * 0.48)) * root.menu-zoom) : root.width;
     property <length> panel-h: root.menu-only ? root.height
-        : root.floating ? min(root.height - 32px, 680px)
-        : root.tier == 2 ? root.height : round(root.height * 0.55 / 1px) * 1px;
+        : root.floating ? min(root.height - 32px, 680px * root.menu-zoom)
+        : root.tier == 2 ? root.height : root.height * 0.55;
     property <length> panel-x: root.floating ? root.width - root.panel-w - 16px : root.tier == 2 && !root.menu-only ? root.width - root.panel-w : 0;
     property <length> panel-y: root.floating ? 16px : root.tier == 3 ? root.height - root.panel-h : 0;
     // The menu covers the main window's game area: the game goes beside it.
@@ -375,6 +380,11 @@ export component AppWindow inherits Window {
     out property <[string]> color-correction-names: ["Off", "GBA screen"];
     out property <[string]> tate-names: ["Off", "Turned right", "Turned left"];
     out property <[string]> bfi-names: ["Off", "Auto", "1 black frame", "2 black frames", "3 black frames"];
+
+    changed appearance => {
+        Theme.light = root.appearance == 1;
+        Palette.color-scheme = root.appearance == 1 ? ColorScheme.light : ColorScheme.dark;
+    }
 
     function changed() {
         Theme.index = root.theme;
@@ -727,8 +737,16 @@ export component AppWindow inherits Window {
                 return root.btn("reset", "Reset all settings", "", "Reset", false, true, "");
             }
         }
-        if (p == "theme" && i == 0) {
-            return root.cho("theme", "Theme", "", Theme.names, root.theme, "theme", "", "");
+        if (p == "theme") {
+            if (i == 0) {
+                return root.cho("appearance", "Appearance", "Menu background and text", ["Dark", "Light"], root.appearance, "", "", "");
+            }
+            if (i == 1) {
+                return root.cho("theme", "Highlight color", "", Theme.names, root.theme, "theme", "", "");
+            }
+            if (i == 2) {
+                return root.sli("menu-scale", "Menu scale", "Scale the settings menu", root.menu-scale, 75, 200, 25, "%", "");
+            }
         }
         if (p == "status") {
             if (i == 0) {
@@ -814,13 +832,13 @@ export component AppWindow inherits Window {
     // Rows on a page, headings and notices included.
     pure function entry-count(p: string) -> int {
         return p == "connection" ? 3 + root.devices.length : p == "layout" ? 8 : p == "video" ? 14 : p == "audio" ? 4 : p == "3d" ? 10
-            : p == "profiles" ? root.profile-exists.length + 2 : p == "theme" ? 1 : p == "status" ? 7 : p == "presets" ? 1 + root.presets.length
+            : p == "profiles" ? root.profile-exists.length + 2 : p == "theme" ? 3 : p == "status" ? 7 : p == "presets" ? 1 + root.presets.length
             : p == "power" ? 3 : 0;
     }
     // Rows the cursor stops on (not headings, notices or read-only text).
     pure function stop-count(p: string) -> int {
         return p == "connection" ? 2 + root.devices.length : p == "layout" ? 8 : p == "video" ? 14 : p == "audio" ? 4 : p == "3d" ? 7
-            : p == "profiles" ? root.profile-exists.length + 1 : p == "theme" ? 1 : p == "presets" ? root.presets.length
+            : p == "profiles" ? root.profile-exists.length + 1 : p == "theme" ? 3 : p == "presets" ? root.presets.length
             : p == "power" ? 3 : 0;
     }
     // Stop `k` as a row index, and back.
@@ -859,7 +877,6 @@ export component AppWindow inherits Window {
     property <bool> can-close: root.connected || root.menu-only || root.menu-window;
     // A refused close: the "connect a board" notice flashes.
     property <bool> flash;
-    property <bool> blink;
 
     pure function has-editor(it: OsdItem) -> bool {
         return (it.kind >= Kind.toggle && it.kind <= Kind.button) || it.kind == Kind.list;
@@ -935,7 +952,7 @@ export component AppWindow inherits Window {
         return id == "layout" ? 6 : id == "tate" ? root.tate-names.length : id == "crop" ? root.crop-names.length : id == "filter" ? 4
             : id == "bfi" ? root.bfi-names.length : id == "color-correction" ? root.color-correction-names.length
             : id == "audio-device" ? root.audio-devices.length : id == "mode-3d" ? root.mode-3d-names.length
-            : id == "glasses" ? root.anaglyph-names.length : id == "theme" ? Theme.names.length : 4;
+            : id == "glasses" ? root.anaglyph-names.length : id == "theme" ? Theme.names.length : id == "appearance" ? 2 : 4;
     }
     function set-choice(id: string, i: int) {
         if (id == "layout") {
@@ -960,6 +977,8 @@ export component AppWindow inherits Window {
             root.mode-3d = i;
         } else if (id == "glasses") {
             root.anaglyph-style = i;
+        } else if (id == "appearance") {
+            root.appearance = i;
         } else if (id == "theme") {
             root.theme = i;
         }
@@ -983,7 +1002,9 @@ export component AppWindow inherits Window {
     }
 
     function set-number(id: string, v: float) {
-        if (id == "bottom-scale") {
+        if (id == "menu-scale") {
+            root.menu-scale = v;
+        } else if (id == "bottom-scale") {
             root.bottom-scale = v;
         } else if (id == "screen-offset") {
             root.screen-offset = v;
@@ -1328,8 +1349,9 @@ export component AppWindow inherits Window {
 
     init => {
         Theme.index = root.theme;
-        // AboutSlint's logo and text, for the dark panel.
-        Palette.color-scheme = ColorScheme.dark;
+        Theme.light = root.appearance == 1;
+        // Keep the About dialog consistent with the menu appearance.
+        Palette.color-scheme = root.appearance == 1 ? ColorScheme.light : ColorScheme.dark;
     }
 
     forward-focus: keys;
@@ -1412,7 +1434,7 @@ export component AppWindow inherits Window {
             y: 12px;
             width: stats-text.preferred-width + 20px;
             height: stats-text.preferred-height + 12px;
-            background: #06080ae6;
+            background: Theme.panel-solid.with-alpha(0.9);
             border-width: 1px;
             border-color: Theme.line;
             stats-text := Text {
@@ -1448,15 +1470,6 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     alignment: center;
                     spacing: 12px;
-                    Rectangle {
-                        width: 10px;
-                        Rectangle {
-                            width: 10px;
-                            height: 10px;
-                            background: Theme.warn;
-                            visible: root.blink;
-                        }
-                    }
                     Text {
                         text: root.nosig-waiting ? (root.connecting ? "Connecting to your capture board…" : "Waiting for a capture board") : "NO SIGNAL";
                         color: #ffffff;
@@ -1527,13 +1540,6 @@ export component AppWindow inherits Window {
             }
         }
         Timer {
-            interval: 600ms;
-            running: !root.connected && (root.game-beside || root.menu-window || root.menu-only);
-            triggered => {
-                root.blink = !root.blink;
-            }
-        }
-        Timer {
             interval: 450ms;
             running: root.flash;
             triggered => {
@@ -1549,7 +1555,7 @@ export component AppWindow inherits Window {
             height: 30px;
             opacity: root.show-home-hint ? 1 : 0;
             animate opacity { duration: 200ms; }
-            background: #06080ac7;
+            background: Theme.panel-solid.with-alpha(0.9);
             border-width: 1px;
             border-color: pill-touch.has-hover ? Theme.accent-hi : Theme.line;
             pill := HorizontalLayout {
@@ -1590,9 +1596,11 @@ export component AppWindow inherits Window {
             visible: root.show-menu;
             x: root.panel-x;
             y: root.panel-y;
-            width: root.panel-w;
-            height: root.panel-h;
-            background: root.menu-only ? Theme.panel-solid : root.floating ? Theme.panel : #090b0ef5;
+            width: root.panel-w / root.menu-zoom;
+            height: root.panel-h / root.menu-zoom;
+            transform-origin: { x: 0px, y: 0px };
+            transform-scale: root.menu-zoom;
+            background: root.menu-only ? Theme.panel-solid : root.floating ? Theme.panel : Theme.panel-solid.with-alpha(0.96);
             border-width: root.menu-only ? 0 : 1px;
             border-color: Theme.line;
             // Swallow clicks on empty parts of the panel.
@@ -1649,20 +1657,19 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             horizontal-stretch: 1;
                             spacing: 8px;
-                            Rectangle {
+                            if root.connected: Rectangle {
                                 width: 8px;
                                 Rectangle {
                                     width: 8px;
                                     height: 8px;
-                                    background: root.connected ? Theme.good : Theme.warn;
+                                    background: Theme.good;
                                     drop-shadow-blur: 6px;
-                                    drop-shadow-color: root.connected ? Theme.good : Theme.warn;
-                                    visible: root.connected || root.blink;
+                                    drop-shadow-color: Theme.good;
                                 }
                             }
                             Text {
                                 text: root.status-text;
-                                color: root.connected ? Theme.fg2 : root.flash ? #ffffff : Theme.warn;
+                                color: root.connected ? Theme.fg2 : root.flash ? Theme.fg : Theme.warn;
                                 font-size: Theme.font-small;
                                 letter-spacing: 0.9px;
                                 vertical-alignment: center;
@@ -1828,6 +1835,7 @@ export component AppWindow inherits Window {
                                 menu-icon: root.rail;
                             }
                             nav-scroll := OsdScroll {
+                                zoom: root.menu-zoom;
                                 for c[i] in root.cats: NavRow {
                                     num: (i < 9 ? "0" : "") + (i + 1);
                                     icon: c.icon;
@@ -1900,6 +1908,7 @@ export component AppWindow inherits Window {
                                 tag: !root.on-action && root.cats[root.cat].live ? (root.menu-only ? "LIVE ON GAME WINDOW" : "LIVE") : "";
                             }
                             page-scroll := OsdScroll {
+                                zoom: root.menu-zoom;
                                 for i in root.entry-count(root.cur-page): OsdRow {
                                     item: root.entry(root.cur-page, i);
                                     cursor: i == root.cur-entry;
@@ -1964,6 +1973,7 @@ export component AppWindow inherits Window {
                                 active: root.column == 2;
                             }
                             editor-scroll := OsdScroll {
+                                zoom: root.menu-zoom;
                                 pad-top: 0;
                                 pad-bottom: 0;
                                 OsdEditor {
@@ -2141,7 +2151,7 @@ export component AppWindow inherits Window {
                         }
                         if !root.can-close && !root.single: Text {
                             text: "CONNECT A BOARD TO CLOSE THE MENU";
-                            color: root.flash ? #ffffff : Theme.warn;
+                            color: root.flash ? Theme.fg : Theme.warn;
                             font-size: Theme.font-tiny;
                             letter-spacing: 1.2px;
                             vertical-alignment: center;
@@ -2155,7 +2165,7 @@ export component AppWindow inherits Window {
                         x: 12px;
                         width: parent.width - 24px;
                         text: "CONNECT A BOARD TO CLOSE THE MENU";
-                        color: root.flash ? #ffffff : Theme.warn;
+                        color: root.flash ? Theme.fg : Theme.warn;
                         font-size: Theme.font-tiny;
                         letter-spacing: 1.2px;
                         vertical-alignment: center;
@@ -2181,7 +2191,7 @@ export component AppWindow inherits Window {
             y: root.menu-only ? root.height - self.height - 44px : 16px;
             width: min(toast-text.preferred-width + 30px, (root.menu-only ? root.width : root.game-w) - 24px);
             height: 30px;
-            background: #06080ae6;
+            background: Theme.panel-solid.with-alpha(0.9);
             border-width: 1px;
             border-color: Theme.line;
             Rectangle {

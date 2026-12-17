@@ -129,6 +129,7 @@ export component Glyph inherits Path {
         : name == "down" ? "M4 6 L0.5 2 L7.5 2 Z"
         : name == "left" ? "M2 4 L6 0.5 L6 7.5 Z"
         : name == "right" ? "M6 4 L2 0.5 L2 7.5 Z"
+        : name == "check" ? "M0.8 4 L3.1 6.4 L7.2 1.5"
         : name == "enter" ? "M8.5 0.5 V4 H1.5 M3.5 1.8 L1.3 4 L3.5 6.2"
         : name == "chev-l" ? "M4.5 0.5 L0.8 4.5 L4.5 8.5"
         : name == "chev-r" ? "M0.5 0.5 L4.2 4.5 L0.5 8.5"
@@ -178,7 +179,7 @@ export component Kbd inherits Rectangle {
     in property <string> text;
     in property <string> glyph;
     in property <color> tint: Theme.fg2;
-    in property <color> edge: #ffffff4d;
+    in property <color> edge: Theme.key-edge;
     in property <length> min-w: 16px;
     in property <length> font-size: 10px;
     height: 16px;
@@ -206,7 +207,7 @@ export component Pad inherits Rectangle {
     height: 15px;
     border-radius: 7.5px;
     border-width: 1px;
-    border-color: #ffffff66;
+    border-color: Theme.dim;
     Text {
         text: root.text;
         color: Theme.fg2;
@@ -226,9 +227,9 @@ export component Led inherits Rectangle {
     in property <bool> dim;
     width: 7px;
     height: 7px;
-    background: self.inverse ? (self.on ? self.ink : transparent) : self.on ? (self.dim ? Theme.dimmer : Theme.accent-hi) : #262b31;
+    background: self.inverse ? (self.on ? self.ink : transparent) : self.on ? (self.dim ? Theme.dimmer : Theme.accent-hi) : Theme.line2;
     border-width: self.inverse || !self.on ? 1px : 0;
-    border-color: self.inverse ? self.ink : #ffffff24;
+    border-color: self.inverse ? self.ink : Theme.line;
     drop-shadow-blur: self.on && !self.inverse && !self.dim ? 6px : 0;
     drop-shadow-color: Theme.accent-hi;
 }
@@ -239,7 +240,7 @@ export component MiniGauge inherits Rectangle {
     in property <float> zero-at;
     in property <bool> bipolar;
     in property <color> ink;
-    in property <color> off-ink: #ffffff21;
+    in property <color> off-ink: Theme.gauge-off;
     width: 39px;
     height: 10px;
     for i in 10: Rectangle {
@@ -440,12 +441,13 @@ export component Diagram inherits Rectangle {
 // A scrolling column. Rows call `reveal` with their absolute position to be
 // scrolled into view.
 export component OsdScroll inherits Rectangle {
+    in property <float> zoom: 1;
     in property <length> pad-top: 4px;
     in property <length> pad-bottom: 8px;
     clip: true;
 
     public function reveal(abs-y: length, h: length) {
-        let top = abs-y - flick.absolute-position.y;
+        let top = (abs-y - flick.absolute-position.y) / root.zoom;
         if (top < 0) {
             flick.content-y = min(0, flick.content-y - top);
         } else if (top + h > flick.height) {
@@ -475,7 +477,7 @@ export component OsdScroll inherits Rectangle {
         width: 2px;
         y: -flick.content-y / flick.content-height * root.height;
         height: max(16px, root.height * root.height / flick.content-height);
-        background: #ffffff33;
+        background: Theme.dim.with-alpha(0.5);
     }
 }
 
@@ -591,17 +593,6 @@ export component NavRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        // Live-page marker: a drawn 4px square (a font bullet renders as a speck).
-        if root.page: Rectangle {
-            width: 8px;
-            if root.live: Rectangle {
-                x: 2px;
-                y: round((parent.height - 4px) / 2 / 1px) * 1px;
-                width: 4px;
-                height: 4px;
-                background: root.foc ? root.ink : Theme.accent-hi;
-            }
-        }
         if root.page: Rectangle {
             width: 8px;
             Glyph {
@@ -615,7 +606,7 @@ export component NavRow inherits Rectangle {
             chip := Kbd {
                 text: root.shortcut;
                 tint: root.foc ? root.ink : root.disabled ? Theme.dimmer : Theme.fg2;
-                edge: root.foc ? root.ink.with-alpha(0.5) : #ffffff4d;
+                edge: root.foc ? root.ink.with-alpha(0.5) : Theme.key-edge;
             }
         }
     }
@@ -676,7 +667,7 @@ export component OsdRow inherits Rectangle {
     callback reveal(length, length);
 
     property <int> kind: root.item.kind;
-    property <bool> foc: root.cursor && root.active;
+    property <bool> foc: touch.has-hover && root.clickable && !root.dis;
     property <bool> sel: root.cursor && !root.active;
     property <bool> dis: root.item.reason != "";
     property <bool> regular: (root.kind >= Kind.toggle && root.kind <= Kind.keys) || root.kind == Kind.list;
@@ -688,18 +679,12 @@ export component OsdRow inherits Rectangle {
     property <color> c-sub: root.foc ? root.ink : Theme.dim;
     property <float> frac: (root.item.number - root.item.minimum) / max(0.0001, root.item.maximum - root.item.minimum);
 
-    background: root.foc ? (root.dis ? Theme.accent-muted : Theme.accent) : root.sel ? Theme.sel : touch.has-hover && root.clickable ? Theme.hover : transparent;
+    background: root.foc ? Theme.accent : root.cursor ? Theme.sel : transparent;
 
     changed cursor => {
         if (self.cursor) {
             self.reveal(self.absolute-position.y, self.height);
         }
-    }
-
-    if root.sel: Rectangle {
-        x: 0;
-        width: 3px;
-        background: Theme.accent-hi;
     }
 
     touch := TouchArea {
@@ -810,7 +795,7 @@ export component OsdRow inherits Rectangle {
                         font-size: 9.5px;
                         height: 14px;
                         tint: root.foc ? root.ink : Theme.dim;
-                        edge: root.foc ? root.ink.with-alpha(0.45) : #ffffff2e;
+                        edge: root.foc ? root.ink.with-alpha(0.45) : Theme.key-edge;
                     }
                 }
                 Rectangle {
@@ -837,7 +822,7 @@ export component OsdRow inherits Rectangle {
                             zero-at: (0 - root.item.minimum) / max(0.0001, root.item.maximum - root.item.minimum);
                             f: root.frac;
                             ink: root.foc ? root.ink : root.dis ? Theme.dimmer : Theme.accent-hi;
-                            off-ink: root.foc ? root.ink.with-alpha(0.25) : #ffffff21;
+                            off-ink: root.foc ? root.ink.with-alpha(0.25) : Theme.gauge-off;
                         }
                     }
                     if root.kind <= Kind.slider || root.kind == Kind.info: Text {
@@ -874,13 +859,6 @@ export component OsdRow inherits Rectangle {
                     // A fixed slot so every value ends on the same edge.
                     Rectangle {
                         width: 9px;
-                        if root.kind == Kind.toggle: Led {
-                            x: parent.width - self.width;
-                            on: root.item.on;
-                            inverse: root.foc;
-                            ink: root.ink;
-                            dim: root.dis;
-                        }
                         if root.kind == Kind.choice && !root.is-theme: Glyph {
                             x: parent.width - self.width;
                             name: "chev-r";
@@ -980,8 +958,9 @@ component OptRow inherits Rectangle {
     callback clicked;
     callback reveal(length, length);
     property <color> ink: root.dis ? #ffffff : Theme.accent-fg;
+    property <bool> hot: touch.has-hover && !root.dis;
     min-height: 28px;
-    background: root.foc ? (root.dis ? Theme.accent-muted : Theme.accent) : touch.has-hover && !root.dis ? Theme.hover : transparent;
+    background: root.hot ? Theme.accent : root.foc ? Theme.sel : transparent;
     changed foc => {
         if (self.foc) {
             self.reveal(self.absolute-position.y, self.height);
@@ -994,13 +973,17 @@ component OptRow inherits Rectangle {
         padding-bottom: 2px;
         spacing: 9px;
         if root.mark: Rectangle {
-            width: 8px;
+            width: 12px;
             Rectangle {
-                width: 8px;
-                height: 8px;
-                background: root.cur ? (root.foc ? root.ink : root.dis ? Theme.dimmer : Theme.accent-hi) : transparent;
-                border-width: root.cur ? 0 : 1px;
-                border-color: root.foc ? root.ink.with-alpha(0.6) : #ffffff40;
+                width: 12px;
+                height: 12px;
+                background: transparent;
+                border-width: 1px;
+                border-color: root.hot ? root.ink : root.dis ? Theme.dimmer : Theme.dim;
+                if root.cur: Glyph {
+                    name: "check";
+                    tint: root.hot ? root.ink : root.dis ? Theme.dimmer : Theme.accent-hi;
+                }
             }
         }
         if root.visual != "": Diagram {
@@ -1008,11 +991,11 @@ component OptRow inherits Rectangle {
             height: 24px;
             visual: root.visual;
             index: root.index;
-            ink: root.foc ? root.ink : root.dis ? Theme.dimmer : Theme.fg2;
+            ink: root.hot ? root.ink : root.dis ? Theme.dimmer : Theme.fg2;
         }
         Text {
             text: root.text;
-            color: root.foc ? root.ink : root.dis ? Theme.dimmer : root.cur ? Theme.accent-hi : Theme.fg;
+            color: root.hot ? root.ink : root.dis ? Theme.dimmer : root.cur ? Theme.accent-hi : Theme.fg;
             font-size: Theme.font-body;
             vertical-alignment: center;
             overflow: elide;
@@ -1022,7 +1005,7 @@ component OptRow inherits Rectangle {
             width: 10px;
             Glyph {
                 name: "enter";
-                tint: root.foc ? root.ink : Theme.dim;
+                tint: root.hot ? root.ink : Theme.dim;
             }
         }
     }
@@ -1152,7 +1135,7 @@ component SliderEditor inherits VerticalLayout {
         gauge := Rectangle {
             width: root.gauge-w;
             height: 30px;
-            background: #00000066;
+            background: Theme.light ? #00000008 : #00000066;
             border-width: 1px;
             border-color: root.active ? Theme.accent-hi : Theme.line;
             if root.active: Rectangle {
@@ -1173,7 +1156,7 @@ component SliderEditor inherits VerticalLayout {
                 y: 5px;
                 width: root.seg;
                 height: parent.height - 10px;
-                background: self.on ? (root.dis ? Theme.dimmer : Theme.accent-hi) : self.zero ? #ffffff59 : #ffffff17;
+                background: self.on ? (root.dis ? Theme.dimmer : Theme.accent-hi) : self.zero ? Theme.dim.with-alpha(0.7) : Theme.line2;
             }
             TouchArea {
                 mouse-cursor: root.dis ? default : pointer;
@@ -1234,7 +1217,7 @@ component SliderEditor inherits VerticalLayout {
         Rectangle {
             height: 30px;
             horizontal-stretch: 1;
-            background: #00000073;
+            background: Theme.light ? #00000008 : #00000073;
             border-width: 1px;
             border-color: input.has-focus ? Theme.accent-hi : Theme.line;
             opacity: root.dis ? 0.4 : 1;
@@ -1438,7 +1421,7 @@ export component OsdEditor inherits VerticalLayout {
             height: 128px;
             border-width: 1px;
             border-color: Theme.line;
-            background: #00000059;
+            background: Theme.light ? #00000008 : #00000059;
             Diagram {
                 y: (112px - self.height) / 2;
                 x: (parent.width - self.width) / 2;

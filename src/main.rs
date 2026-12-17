@@ -140,14 +140,17 @@ impl App {
         ui.set_split_windows(s.split_windows);
         ui.set_menu_window(s.menu_window);
         ui.set_auto_connect(s.auto_connect);
-        ui.set_theme(s.theme);
+        ui.set_theme(s.theme.clamp(0, 6));
+        ui.set_appearance(s.appearance.clamp(0, 1));
+        ui.set_menu_scale(s.menu_scale.clamp(75.0, 200.0));
         ui.set_filter_style(s.filter_style.clamp(0, 3));
         ui.set_filter_strength(s.filter_strength.clamp(0.0, 100.0));
         ui.set_hdr_output(s.hdr_output);
         ui.set_hdr_brightness(s.hdr_brightness.clamp(100.0, 1000.0));
         ui.set_bfi(s.bfi.clamp(0, bfi::MAX_BLACK_FRAMES + 1));
         ui.set_vsync(s.vsync);
-        ui.global::<Theme>().set_index(s.theme);
+        ui.global::<Theme>().set_index(s.theme.clamp(0, 6));
+        ui.global::<Theme>().set_light(s.appearance == 1);
         let devices = self.audio_devices.borrow();
         let index = devices.iter().position(|d| *d == s.audio_device).unwrap_or(0);
         ui.set_audio_device_index(index as i32);
@@ -194,6 +197,8 @@ impl App {
         s.split_windows = ui.get_split_windows();
         s.auto_connect = ui.get_auto_connect();
         s.theme = ui.get_theme();
+        s.appearance = ui.get_appearance();
+        s.menu_scale = ui.get_menu_scale();
         s.filter_style = ui.get_filter_style();
         s.filter_strength = ui.get_filter_strength();
         s.hdr_output = ui.get_hdr_output();

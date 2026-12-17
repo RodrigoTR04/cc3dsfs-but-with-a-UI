@@ -79,6 +79,10 @@ pub struct Settings {
     pub split_windows: bool,
     pub auto_connect: bool,
     pub theme: i32,
+    /// Menu appearance: 0 dark, 1 light. Accent remains in `theme`.
+    pub appearance: i32,
+    /// Settings menu scale in percent.
+    pub menu_scale: f32,
     /// Screen filter: 0 off, 1 LCD grid, 2 fine grid, 3 scanlines.
     pub filter_style: i32,
     /// Filter strength in percent.
@@ -132,6 +136,8 @@ impl Default for Settings {
             split_windows: false,
             auto_connect: true,
             theme: 0,
+            appearance: 0,
+            menu_scale: 100.0,
             filter_style: 0,
             filter_strength: 30.0,
             hdr_output: false,

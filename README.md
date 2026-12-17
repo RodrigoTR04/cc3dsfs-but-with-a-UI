@@ -60,7 +60,7 @@ Esc, a right click or the MENU pill opens the settings. They look like a monitor
 - **Audio**: volume, mute, the audio delay and the output device.
 - **3D**: 3D capture, the 3D display, swap eyes, the side-by-side options for VR and 3D TVs, the glasses colours and depth.
 - **Profiles**: the 10 profile slots and resetting all settings.
-- **Theme**: the console colour.
+- **Theme**: dark or light appearance, console highlight colors, and settings menu scale (75–200%).
 - **Status**: the board, driver, frame rate, controls, shortcuts and about.
 - **Presets**: one-click screen setups.
 - **Power** (Pi kiosk only): shut down, restart or exit to the console.
