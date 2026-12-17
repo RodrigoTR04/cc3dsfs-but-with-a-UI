@@ -666,7 +666,7 @@ impl App {
     }
 
     /// "Menu in its own window" was switched on or off: move the open menu
-    /// (its page and picked profile slot) to the other window.
+    /// (and its page) to the other window.
     fn switch_menu_window(&self, on: bool) {
         let Some(menu) = &self.menu_win else { return };
         // Both windows know first, so neither reports its own menu-open
@@ -680,7 +680,6 @@ impl App {
             self.ui.set_page(SharedString::new());
             self.ui.set_menu_open(false);
             if was_open {
-                menu.set_profile_slot(self.ui.get_profile_slot());
                 menu.set_page(page);
                 self.set_popout_open(true);
             }
@@ -689,7 +688,6 @@ impl App {
             let was_open = self.popout_open.get();
             self.set_popout_open(false);
             if was_open {
-                self.ui.set_profile_slot(menu.get_profile_slot());
                 self.ui.set_menu_open(true);
                 self.ui.set_page(page);
                 let _ = self.ui.show();
