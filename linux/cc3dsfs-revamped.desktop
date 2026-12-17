@@ -9,4 +9,3 @@ Terminal=false
 Categories=AudioVideo;Video;Player;
 Keywords=3DS;DS;Nintendo;capture;Loopy;cc3dsfs;
 StartupWMClass=cc3dsfs-revamped
-SingleMainWindow=false
