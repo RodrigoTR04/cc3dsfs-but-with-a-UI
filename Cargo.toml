@@ -1,6 +1,6 @@
 [package]
 name = "cc3dsfs"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "3DS/DS capture card viewer for Loopy capture boards, with a 3DS-styled UI"
 license = "MIT"
